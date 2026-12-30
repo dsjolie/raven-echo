@@ -52,9 +52,9 @@ A double-quoted value containing `$()` or a backtick is never blanked, because t
 
 ### Fail-open, deliberately and accidentally
 
-The commit lock and the time-limited web-approve window both fail open. An advisory lock that bricks a repo, or a parse error that cuts off web access mid-task, is worse than an occasional miss. **Fail-open is right for correctness mechanisms and wrong for security checks.**
+The commit lock fails open, because an advisory lock that bricks a repo is worse than an occasional miss. **Fail-open is right for correctness mechanisms and wrong for security checks.**
 
-The catch: the runtime treats any exit other than `0` or `2` as a hook error and lets the call through. **A security hook that throws fails open**, skipping every check after the throw. A guard edit left half-applied once left a call to a removed function, and every commit from a session holding the lock ran without the guard's later checks while the commit lock, placed before the throw, kept working and hid the hole. Three rules followed:
+The catch: the runtime treats any exit other than `0` or `2` as a hook error and lets the call through. **A security hook that throws fails open**, skipping every check after the throw. A half-applied edit is enough to cause it, and the checks placed before the throw keep working and hide the gap. Three rules follow:
 
 1. Keep every intermediate state valid, or change the file in one write.
 2. Build the new version as an unregistered candidate, test it there, install with one copy, re-test the live hook.
@@ -62,11 +62,11 @@ The catch: the runtime treats any exit other than `0` or `2` as a hook error and
 
 ### Off is sticky and silent
 
-A guard set to off stays off, and nothing reports it. The mode file was once found reading off days after it was set, and the nightly reports for those days recorded "zero guard bounces" as a property of the night. Any report asserting the absence of guard events should carry the live mode beside it ([instrument-trust.md](instrument-trust.md)). The guard also blocks its own disable command, with guidance to retry the original call first.
+A guard set to off stays off, and unless something reports it, nobody notices. Any report asserting the absence of guard events should carry the live mode beside it ([instrument-trust.md](instrument-trust.md)).
 
 ### Relation to auto mode
 
-Once the runtime's auto mode existed, every call the guard allowed still passed the classifier, so away mode could only subtract, and unattended sessions rarely stalled on prompts. Away is now a manual mode, and the nights run in default. The lasting lesson from its whitelist is general: **match the parsed command, not the text.** A whitelist that tests for an allowed program or host anywhere in the string passes any command that merely mentions one. Check the program in command position and the parsed host, and treat pipes and command substitution like the compound operators already blocked. Without that, a whitelist restrains a cooperative agent and does not contain an injected one.
+Once the runtime's auto mode existed, every call the guard allowed still passed the classifier, so away mode could only subtract. It is now a manual mode. The lasting lesson from its whitelist is general: **match the parsed command, not the text.** Check the program in command position and the parsed host, and treat pipes and command substitution like any other compound command.
 
 ## Gotchas
 

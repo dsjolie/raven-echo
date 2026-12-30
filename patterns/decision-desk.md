@@ -37,7 +37,7 @@ A third review kept it as it runs and found one class piling up: decisions that 
 
 ## Implementation
 
-A scheduled job starts the desk session each evening and has it raise a decision modal. A click is appended to the thread's event log ([threads.md](threads.md)) before delivery is attempted, so an answer given after the session has ended is handled first by the next run. Because that channel is unauthenticated inside the private network, the thread acts only on its own suggestion, matched by id, and only as that suggestion described.
+A scheduled job starts the desk session each evening and has it raise a decision modal. A click is appended to the thread's event log ([threads.md](threads.md)) before delivery is attempted, so an answer given after the session has ended is handled first by the next run. A click is a request like any other event, so the thread acts only on its own suggestion, matched by id, and only as that suggestion described.
 
 ## Gotchas
 

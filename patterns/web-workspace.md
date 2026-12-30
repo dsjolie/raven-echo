@@ -50,13 +50,17 @@ Subscriptions are per device with per-kind preferences. Turn-finished is off by 
 
 ## Service registry: declare, ping, rewrite
 
-A hub accumulates local services, and none of them work from a phone because the URLs say `localhost`. **Each project declares its server in the central project registry** (a `server` field or `servers` array, optionally with a `start` command the dashboard can run). Services don't take part in their own registration. The hub pings each in parallel with a short timeout and counts any status below 500 as running, so no `/health` route is needed. For remote access the browser rewrites `localhost` to the host the dashboard is served from, keeping the port. There is no proxy and no DNS. Static build directories are served by the hub itself under `/s/<slug>/`, refusing paths that escape the directory and never serving dotfiles. Their pages must use relative URLs.
+A hub accumulates local services, and none of them work from a phone because the URLs say `localhost`. **Each project declares its server in the central project registry** (a `server` field or `servers` array, optionally with a `start` command the dashboard can run, and `"autostart": true` to start it with the hub). Services don't take part in their own registration. The hub pings each in parallel with a short timeout and counts any status below 500 as running, so no `/health` route is needed. For remote access the browser rewrites `localhost` to the host the dashboard is served from, keeping the port. There is no proxy and no DNS. Static build directories are served by the hub itself under `/s/<slug>/`, refusing paths that escape the directory and never serving dotfiles. Their pages must use relative URLs.
 
 **Gotchas**
 
 - **A register command must merge, not replace.** The first CLI assigned a fresh `{url, label}` over the entry and silently dropped a hand-added `start` command, and its `list` read only the single-`server` shape, so array entries were invisible. When the reader supports a richer shape than the writer, tooling drifts toward the poorer one. Keep one writer for the shape the reader expects.
 - A liveness probe should accept self-signed certificates, or every LAN HTTPS service reads as down. Comment that it is not a general TLS opt-out.
 - Liveness is shallow and registrations are declarative: a crashed server stays listed and reads as offline.
+
+## A word on security
+
+A browser UI that can open terminals is remote access to the machine, and it deserves to be treated that way even when it only listens locally. Local does not mean trusted, and a private network is one layer, not the whole answer. Put access control in the application as well, reproduce an attack harmlessly before fixing it so the fix is tested against the real thing, and log what a new check would refuse before it starts refusing. How Raven's own instance is protected is deliberately left out of this repository.
 
 ## Native shell: a launcher around the same UI
 

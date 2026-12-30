@@ -26,8 +26,7 @@ Per-session working state crystallised into *threads*, the unit of work between 
 
 ### The fleet (June–July)
 
-Raven went cross-platform, then gained an always-on Linux node. Hosting the web UI there fixed a security posture: bind only to loopback and the machine's own auto-detected VPN address. In July the machine list became a registry with a reserved port per machine, and backend switching let any server proxy any other's UI, so a port names a machine from anywhere.
-
+Raven went cross-platform, then gained an always-on Linux node. In July the machine list became a registry with a reserved port per machine, and backend switching let any server proxy any other's UI, so a port names a machine from anywhere.
 The same month threads became addresses. Scheduled jobs had targeted terminals by name, which broke whenever tabs churned. Now jobs launch sessions on a thread, and one event endpoint lets any process or machine message a thread: append to its durable log, and ring a doorbell if a session is live. The rule is **files carry content, injection carries doorbells.** Machines now talk to each other directly, but narrowly: the control plane is doorbells and liveness pings, and content still rides git.
 
 Memory followed. The runtime kept memory per machine, unsynced, so a lesson learned on one machine was unreachable from the next. The fix was to git-track the memory directory, keep a canonical index in the repo, and project it into each runtime with a per-machine local section. Copying runs blind only from master to runtime; promotion into the master is an agent's judgment at nightly consolidation. A WebXR client then rendered the fleet as a room, deliberately scoped as a watchtower (notice, turn to, converse) rather than a workspace.
@@ -44,7 +43,7 @@ When the open pile reached nearly three hundred items, a standing thread began r
 
 Raven drafted an experience-report paper about itself. Every quote traced to a logged read, and every claim was grounded in measured repository statistics. Writing it honestly forced a conceptual shift. The founding bet had been durable layers over a commodity runtime, but the runtime absorbed the layer's cleverest memory mechanism before it shipped. What survives is the **synchronized environment**: the shared, file-based state that person, agent and a moving runtime keep calibrating against each other.
 
-Self-hosted GPU services followed (speech, image generation, a local chat runtime), with a figure-generation skill that iterates on the caption and regenerates the image from it. Three roughly 20 GB tenants on one 24 GB card needed arbitration, and a proxy that fronts the backends made it a property of the **topology**. A clarity-pass skill for publication prose made meaning the invariant. A narrated-video tool treats a storyboard as the single source and transcribes every clip; most of its checks exist because an earlier cut shipped the defect they catch. A chat bridge moved its gates to where the risk is: a rule table, an owner-opened trust window, and answers to others from reviewed public material only. Static sites moved to deploy by `git push`, and a second agent runtime joined the workspace on the principle of transferring requirements, not mechanisms. A third followed at the end of November.
+Self-hosted GPU services followed (speech, image generation, a local chat runtime), with a figure-generation skill that iterates on the caption and regenerates the image from it. Three roughly 20 GB tenants on one 24 GB card needed arbitration, and a proxy that fronts the backends made it a property of the **topology**. A clarity-pass skill for publication prose made meaning the invariant. A narrated-video tool treats a storyboard as the single source and transcribes every clip; most of its checks exist because an earlier cut shipped the defect they catch. A chat bridge moved its gates to where the risk is: a rule table for what comes in, and answers to others from reviewed public material only. Static sites moved to deploy by `git push`, and a second agent runtime joined the workspace on the principle of transferring requirements, not mechanisms. A third followed at the end of November.
 
 ## Abandoned approaches
 
@@ -57,9 +56,10 @@ Self-hosted GPU services followed (speech, image generation, a local chat runtim
 7. **A memory CLI for the second runtime.** It would only have been an instruction with extra steps.
 8. **Event replay for absent recipients.** It was decided against; threads pull their own logs on wake, and an undelivered event is escalated to a human.
 9. **A tap on the owner's phone for every chat-bridge action.** The owner's verdict after an hour was that it killed the feature.
-10. **Nights in the guard's away mode.** Under the runtime's auto mode it could only subtract, and its whitelist matched text rather than commands.
+10. **Nights in the guard's away mode.** Under the runtime's auto mode it could only subtract.
 11. **Hand-copied upload scripts.** Five drifted copies were replaced by deploy by push.
 12. **Keeping the clone in a cloud-synced folder.** Git object writes failed there repeatedly; the clone moved to a local disk with a one-way nightly backup of untracked files, and the nights since have been clean.
+13. **Hooks around context compaction.** Built and tested in December, then removed before use: long sessions already survived compaction with a working-state file, and the loss they addressed came to minutes.
 
 ## Current state (December 2026)
 
@@ -68,7 +68,7 @@ Ten months from the first commit, Raven has:
 - over two dozen skills, from status and threads to verification, guardrails, commit locking, video and the clarity pass;
 - a panel-based web workspace for desktop, mobile and a native shell, with phone push when nobody is at the UI;
 - an overnight local-cloud pipeline for research, memory maintenance, privacy review and audits;
-- threads as the routing unit, with cross-machine events over the VPN;
+- threads as the routing unit, with cross-machine events over the VPN and several sessions, in different runtimes, able to share one thread;
 - a mixed-OS fleet with a machine registry and backend switching, content still riding git;
 - fleet-wide memory from one git-mastered index;
 - a considerations-and-handlers loop, a decision desk, and reports that collect their own review;
@@ -77,6 +77,6 @@ Ten months from the first commit, Raven has:
 - three agent runtimes sharing orientation and threads;
 - a verification regime for its own reports: measured-or-omitted values, derived scopes, and checking what a tool stands on.
 
-Active fronts include the desk's next review in January, a supervisor for the chat bots, a firewall-based trust model for the fleet (designed, not built), and the assessment and system papers.
+Active fronts include the desk's next review in January, a supervisor for the chat bots and the assessment and system papers.
 
 The approach these phases produced is described in [architecture.md](architecture.md); the lessons from problems met along the way are collected in [solutions/field-notes.md](solutions/field-notes.md).

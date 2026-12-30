@@ -55,10 +55,6 @@ The gate turned out to decide **which claims may become durable** more than whet
 
 The gate's cheapest move is one verification command per claim. A single `git log` each stopped all but one of more than a dozen wrong "last edited" dates, which came from a shallow cloud checkout ([instrument-trust.md](instrument-trust.md)). Have each run unshallow at start and state no dates if that fails.
 
-### Which mode nights run in
-
-A job once switched the guard to its away-mode whitelist on idle nights. It was retired: under the runtime's auto permission mode every call the guard allows still passes the runtime's classifier, so away mode could only subtract, and its whitelist matched text, not commands, restraining a cooperative agent without containing an injected one. Nights now run in guard default plus auto mode. Removing web tools per stage (night-pull needs none) is filed, not built.
-
 ### Pipeline gotchas
 
 - **The gate catches structure, not subtlety.** A same-family model reviewing another's output misses things. Human reading of the briefing covers content.

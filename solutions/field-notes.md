@@ -5,7 +5,7 @@ Short tips from problems solved while building Raven: a local web workspace that
 ## Agent and terminal integration
 
 **Track agent state with a hook and an output match together.**
-A UI that shows whether each terminal's agent is idle, running or waiting for permission has no internal API to ask. Use the runtime's lifecycle hooks as the precise signal (the permission hook's payload even names the tool), and a regex over the terminal output as the fallback for events the server missed, for example while it was restarting. Match against a sliding window of ANSI-stripped output, because escape codes interleave with the text and a prompt can arrive split across chunks. Require two markers at once (the prompt's separator row and its question line) to keep false positives down. Keep the state on the server and broadcast changes; browser tabs are views.
+A UI that shows whether each terminal's agent is idle, running or waiting for permission has no internal API to ask. Use the runtime's lifecycle hooks as the precise signal (the permission hook's payload even names the tool), and a regex over the terminal output as the fallback for events the server missed, for example while it was restarting. Match against a sliding window of ANSI-stripped output, because escape codes interleave with the text and a prompt can arrive split across chunks. For a one-off marker such as a launch banner, scan each whole new chunk plus a short tail of the previous one instead: a resumed session prints its banner and then its whole history in one burst, and the banner has left a fixed window before the test runs. Require two markers at once (the prompt's separator row and its question line) to keep false positives down. Keep the state on the server and broadcast changes; browser tabs are views.
 
 **The stop hook fires every turn, not when the agent exits.**
 Don't act on it for UI state; log it for diagnostics. For exit, wait for the host shell's prompt to reappear, which confirms the agent is really gone. Clear a pending-permission flag on user input, since the agent's reply to the decision has no distinctive pattern.
@@ -14,7 +14,7 @@ Don't act on it for UI state; log it for diagnostics. For exit, wait for the hos
 Writing `command\r\n` into a PowerShell PTY shows the `>>` continuation prompt and hangs, because the `\n` reads as a request for another line. A PTY is a terminal device, so send the key a user would press: `\r` for PowerShell and cmd, `\n` for bash and zsh. Branch on the shell, not on the OS.
 
 **A server started inside an agent session passes that session to every terminal it spawns.**
-The tell is that every agent launched from the web UI behaves as a nested child session. The runtime sets variables that identify the running session, one of them a credential for its IPC socket, and the server copied them into every child. A self-restart respawned from the same environment, so restarting never cleared it. Delete the session-identifying variables once at the top of the server, before any module loads, so every spawn site and the respawn are covered. Use a fixed list rather than a prefix wildcard, because variables with the same prefix also carry configuration a terminal should inherit.
+The tell is that every agent launched from the web UI behaves as a nested child session. The runtime sets variables that identify the running session, and the server copied them into every child. A self-restart respawned from the same environment, so restarting never cleared it. Delete the session-identifying variables once at the top of the server, before any module loads, so every spawn site and the respawn are covered. Use a fixed list rather than a prefix wildcard, because variables with the same prefix also carry configuration a terminal should inherit.
 
 ```javascript
 for (const k of INHERITED_SESSION_MARKERS) delete process.env[k];
@@ -51,6 +51,9 @@ fs.watch(path.dirname(FILE), (_ev, name) => {
 });
 ```
 
+**Wait on the worker's end signal, not on its output.**
+A subagent can save its file more than once, and a loop that waits for the file to appear will read the first draft. A launched GUI program can be alive for seconds after the launch and then quit at a dialog. Have the writer write a done-marker last, or wait for its report, and compare the size it reports with the file. For a program, read its own log for the point it has reached, and check again at the moment you write down that it is running.
+
 **When a correct fix changes nothing, suspect the serving process.**
 A dev server logged a reload and kept serving the old module. Running the edited logic in a fresh interpreter against the same inputs produced the new result, which showed the edit was right and the process was stale.
 
@@ -84,7 +87,7 @@ Sync scripts written for an established machine failed on a fresh clone because 
 ## Sync folders and git
 
 **Keep git repositories out of cloud-synced folders.**
-On Windows a sync client holds handles on files while it uploads them. The tells are intermittent and look unrelated: builds failing with a sharing violation, atomic writes leaving `<name>.tmp.<pid>.<n>` orphans because the rename lost the race, and git failing with `Invalid argument` or `Permission denied` on object writes that succeed on retry. Marking `.git` as sync-ignored did not stop them; moving the clone out of the folder did (no instance in the month after the move, as of December 2026), which points strongly at the client without fully proving it. Put the clone on a local disk, let git carry tracked files, and back up untracked ones with a one-way copy into the synced folder. If a tree must stay synced, add ignore rules for temp patterns and build output, pause the client for heavy builds, and sweep orphans with a dry-run-by-default script that matches only the orphan pattern and skips files younger than a few minutes.
+On Windows a sync client holds handles on files while it uploads them. The tells are intermittent and look unrelated: builds failing with a sharing violation, atomic writes leaving `<name>.tmp.<pid>.<n>` orphans because the rename lost the race, and git failing with `Invalid argument` or `Permission denied` on object writes that succeed on retry. Marking `.git` as sync-ignored did not stop them; moving the clone out of the folder did (no instance in the eight weeks after the move, as of the end of December 2026), which points strongly at the client without fully proving it. Put the clone on a local disk, let git carry tracked files, and back up untracked ones with a one-way copy into the synced folder. If a tree must stay synced, add ignore rules for temp patterns and build output, pause the client for heavy builds, and sweep orphans with a dry-run-by-default script that matches only the orphan pattern and skips files younger than a few minutes.
 
 **Probe before you retry a transient git failure.**
 `git hash-object -w <file>` writes a real loose object without touching the index or HEAD. Run it in the window between failure and retry: if it succeeds, the write path is fine and the single operation was unlucky; if it fails, stop. A retry that succeeds first destroys that distinction. Never delete things inside `.git/objects` to tidy up after a failure; hand a second failure to a human. If the failure happens in unattended runs, add the probe to the unattended allowlist in the same change, or it will never run where it is needed.
@@ -100,6 +103,9 @@ When an automated run repeats the exact failure a prompt change targeted, check 
 ```bash
 git show <run-commit>:path/to/prompt.md
 ```
+
+**A config change tested in a running process tests nothing until it reloads.**
+Many tools read their settings once at startup. A permission rule added while a session ran "failed", and the same rule worked after a restart. Find out when the process loads the file and put the restart in the instructions; when a change seems not to work, compare the file's modification time with the process's last load before rewriting the change.
 
 **Retiring a scheduled job means editing the job file.**
 An agent that overrides a job's text by hand each night leaves the schedule describing behaviour that no longer happens.

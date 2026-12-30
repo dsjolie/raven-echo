@@ -29,7 +29,7 @@ For each piece of cross-machine state, ask whether it is shared truth or per-mac
 - **Direct HTTP over the VPN** carries control: liveness pings, event doorbells, dispatch signals. Control should be pushed, not polled from an inbox. A build dispatch wants sub-second latency even if the build takes minutes, so don't confuse a task's duration with its signal's latency.
 - **A shared folder** carries bulk data such as build artifacts, and nothing that steers behaviour.
 
-**The VPN bind is the trust boundary.** Every server binds loopback plus its own VPN address and nothing public, so there is no auth to build until something leaves the VPN.
+**Keep the fleet on a private network and publish nothing by default.** Network placement is a first layer and should not be the only one. Let trust follow keys rather than addresses, and keep the list of what is trusted out of the repository that every clone can push to.
 
 ### Backend switching: port per machine
 
@@ -37,7 +37,7 @@ To use machine B's UI from A, A reverse-proxies to B, and **the port scheme does
 
 **The proxy serves the remote machine's own frontend.** A local frontend talking to a remote data plane reopens version skew and needs backend selection in every fetch and WebSocket. Whole-UI proxying keeps client and server paired by construction. A stale spoke shows its stale UI, which makes staleness visible.
 
-**Proxied clients can't edit.** The proxy stamps requests with a header naming the machine they came through, overwriting any incoming value so a client can't spoof local status. The backend rejects mutations that would land in its working tree while the human is actually working in another machine's tree. The client mirrors this with a persistent "via <machine>" badge. The server enforces the block; the client only displays it.
+**Proxied clients can't edit.** The proxy marks each request with the machine it came through, and the backend rejects mutations that would land in its working tree while the human is actually working in another machine's tree. The client mirrors this with a persistent "via <machine>" badge. The server enforces the block; the client only displays it.
 
 ## Gotchas
 
@@ -46,7 +46,8 @@ To use machine B's UI from A, A reverse-proxies to B, and **the port scheme does
 - **The firewall rule's shape decides rollout cost.** A program-scoped allow rule covers new ports automatically, but it is keyed to the binary's path and breaks when a runtime upgrade moves the binary. Per-port rules mean an edit on every machine for each added one.
 - **Spokes take server changes on pull plus restart**, while CLIs take them on the next run.
 - **Model availability from the start.** Dispatch, retries and status all consume it. A retry scheduled at a machine's known boot time doubles as its liveness probe.
-- **Devices outside the VPN** (a headset on the LAN) get a runtime toggle that binds one private-range LAN interface, requested only from loopback or the VPN and never persisted, so every start is back to loopback plus VPN. With no auth, the bind list is the whole security model.
+- **Devices outside the private network** (a headset, for example) should get a deliberate, temporary opening that is gone again at the next start.
+- **A fix to a shared file on one clone can break the others.** One machine's commit added a missing entry to a shared configuration mapping, and the same entry made another clone's sync refuse to write anything. When another machine's fix touches a file this one also reads, run the incident's own check here before writing it up.
 
 ## Related
 

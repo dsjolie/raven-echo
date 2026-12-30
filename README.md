@@ -67,7 +67,7 @@ This repository describes that approach: the architecture, the patterns that car
 
 Self-contained, reusable scripts copied verbatim from the project.
 
-- [scripts/](scripts/) — Guard hook, notification hook (and its counterpart for a second agent runtime), commit-lock CLI and nudge hook, memory-index sync
+- [scripts/](scripts/) — Notification hook (and its counterpart for a second agent runtime), commit-lock CLI and nudge hook, memory-index sync
 
 ### Paper Sources
 

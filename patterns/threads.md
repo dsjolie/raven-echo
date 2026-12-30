@@ -41,7 +41,11 @@ POST /api/event {thread, source, ...}  →  append, doorbell if live, return {ok
 raven-ui event --thread <label> --message "..." [--host <peer>] [--file <path>]
 ```
 
-Cross-machine messaging is the same endpoint on the peer's VPN address, with no broker. There is no auth inside the VPN bind, so the endpoint must never sit behind a public proxy. The server checks a few seconds later that the whole injected prompt appears in the submission log, and logs misses for review without filing them as tasks. Scheduled launches skip a thread that already has a live session, and manual launches don't.
+Cross-machine messaging is the same endpoint on the peer's VPN address, with no broker. An endpoint like this belongs on a private network only. The server checks a few seconds later that the whole injected prompt appears in the submission log, and logs misses for review without filing them as tasks. Scheduled launches skip a thread that already has a live session, and manual launches don't.
+
+**Several sessions can share a thread**, often in different runtimes, and talk to each other through it. The router drops the sender's own tab, can be told which runtime to ring (`--to-agent`), and logs every route with sender, recipient and whether it was delivered. A session alone on its thread that messages the thread now gets `delivered: false` instead of a doorbell to itself.
+
+**Never type into a tab that is waiting at a prompt.** A doorbell is keystrokes, and keystrokes mean different things in different states. Typed into an approval prompt, they can answer it. The router holds the doorbell (`delivered: false`, `held`) when the tab is known to be at a prompt, and neither queues nor retries. Prompt state comes from the runtime's own signal where it gives one (an escape sequence, a window-title marker), and a flag set by a signal is cleared only by the signal, because an arrow key inside a dialog is not an answer and a focus report is not input. The cost of that rule is an open one: when a runtime repeats its "waiting" title after the prompt has closed, the flag sticks and doorbells are held for nothing. For the added runtimes, delivery is confirmed from the tab's own transcript, compared with whitespace collapsed and non-ASCII characters removed, since one of them drops characters such as dashes. A route record says the keys were sent; only the receiver's transcript says what they did.
 
 **Events are requests, not authorizations.** A thread says in its file how it handles events, and the receiving session verifies claims and makes its own decision before changing anything real. Across machines, the sender's context and the receiver's reality can differ.
 
@@ -49,6 +53,7 @@ Cross-machine messaging is the same endpoint on the peer's VPN address, with no 
 
 - **No live session is the normal case across machines**, so "deliver if live" quietly becomes "deliver never" unless something drains the log. Raven chose **pull-on-wake**: threads that expect answers read their own event log at start. Replaying events into the next session was considered and rejected. For senders, `delivered: false` means the event is read only if the receiver pulls, so anything that matters goes to a human in the same turn.
 - **Log before delivering**, so a crash mid-delivery loses nothing.
+- **Each TUI submits injected text its own way.** One runtime left a typed doorbell sitting in its composer unless the carriage return came seconds later; wrapping the text in bracketed paste made it submit at once.
 - **Doorbell paths must be absolute.** A relative path sent to a session in another repo made it conclude the event didn't exist.
 - **Discoverability is the adoption barrier.** A session that wanted to message a thread tried three other messaging-shaped facilities first. Document the verb wherever an agent might look, and say in the other facilities' docs what they are not for.
 - **Don't merge sidecars back** into the thread file, and let threads accumulate. Closing one is a deliberate act.

@@ -392,7 +392,7 @@
   <p style="margin-bottom:1.5em"><a href="https://github.com/dsjolie/raven-echo" style="color:#60a5fa;text-decoration:none;font-size:0.85em;letter-spacing:0.03em">github.com/dsjolie/raven-echo</a></p>
   <h1>Raven <span>Echo</span></h1>
   <p class="subtitle">
-    Architecture, patterns, and solutions from building a personal AI assistant
+    Architecture, patterns and field notes from building a personal agent environment
     by extending Claude Code — not replacing it.
   </p>
 
@@ -487,248 +487,102 @@
 <div class="section">
   <div class="section-header">
     <h2>Patterns</h2>
-    <p>Reusable approaches that generalize beyond this project</p>
+    <p>The approaches that carry the system, plus capabilities built on them</p>
   </div>
   <div class="cards">
     <a class="card" href="viewer.html?file=patterns/skill-system.md">
       <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Skill System</div>
-      <div class="card-desc">Extending an AI agent with domain-specific workflows via markdown files and CLI tools.</div>
+      <div class="card-title">Skill System &amp; CLI-as-API</div>
+      <div class="card-desc">Markdown skills teach a general agent your workflows; one CLI surface serves the agent, hooks, scripts and the UI alike.</div>
     </a>
     <a class="card" href="viewer.html?file=patterns/hook-system.md">
       <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Hook System</div>
-      <div class="card-desc">Agent lifecycle events as extension points — notification, detection, and permission enforcement.</div>
+      <div class="card-title">Hook System &amp; the Guard</div>
+      <div class="card-desc">Hooks as integration points without the agent's source. The guard guides rather than blocks, and its rules read what the shell will execute.</div>
     </a>
     <a class="card" href="viewer.html?file=patterns/cross-agent-support.md">
       <span class="card-tag tag-pattern">Pattern</span>
       <div class="card-title">Cross-Agent Support</div>
-      <div class="card-desc">A second agent runtime in the same workspace. The requirement transfers, the mechanism doesn't: shared orientation and threads, native hooks and memory, no ported guard.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/panel-system.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Panel System</div>
-      <div class="card-desc">A minimal web UI as a window manager — panels register, activate, and communicate through a message bus.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/cli-as-api.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">CLI-as-API</div>
-      <div class="card-desc">Python parses, Node.js serves. One CLI tool with --json, two interfaces for free.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/session-continuity.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Session Continuity</div>
-      <div class="card-desc">A save-at-end / restore-at-start stash cycle — reflect writes labeled working state, continue resumes the most recent.</div>
+      <div class="card-desc">More than one agent runtime in the same workspace. The requirement transfers, the mechanism doesn't: enforce mechanism, instruct judgment.</div>
     </a>
     <a class="card" href="viewer.html?file=patterns/threads.md">
       <span class="card-tag tag-pattern">Pattern</span>
       <div class="card-title">Threads</div>
-      <div class="card-desc">The work unit between a task and a project — tracked across sessions, machines, and projects via per-machine sidecars and a clone-identity map.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/thread-routing.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Thread Routing</div>
-      <div class="card-desc">Threads as routing targets for cron and cross-machine messages — files carry content, injection carries doorbells, events are requests not authorizations.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/echo-generation.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Echo Generation</div>
-      <div class="card-desc">Auto-generating shareable knowledge from a private repo. This repo is itself an echo.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/guard-system.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Guard System</div>
-      <div class="card-desc">Mode-based tool call guardrails — always-on guidance to avoid permission prompts, away mode for unattended operation.</div>
+      <div class="card-desc">The durable unit of agent work: a state file per thread, sessions linked to it, and events routed to whichever session holds it.</div>
     </a>
     <a class="card" href="viewer.html?file=patterns/gitlock.md">
       <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Commit-Lock</div>
-      <div class="card-desc">An advisory, fail-open lock that serializes git index/HEAD changes when multiple agent sessions share one clone.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/notification-system.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Notification System</div>
-      <div class="card-desc">Agent-to-browser communication — persistent modals and ephemeral toasts via HTTP API.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/scheduler.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Scheduler</div>
-      <div class="card-desc">Server-side cron that injects prompts into named agent terminals. Data-driven, hot-reloadable.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/overnight-pipeline.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Overnight Pipeline</div>
-      <div class="card-desc">Local-cloud split for unattended research — hourly cloud runs, plan decomposition, review gates, git as coordination bus.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/task-system.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Task System</div>
-      <div class="card-desc">Cross-project task management — markdown files, urgency grouping, inbox triage, autonomous task tagging.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/considerations-and-handlers.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Considerations &amp; Handlers</div>
-      <div class="card-desc">Stop an agent's own filed suggestions from drowning the human backlog — a separate pile, routed by category to handlers that act on inspectable evidence or surface on doubt.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/task-discussions.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Task Discussions</div>
-      <div class="card-desc">A per-item "Discuss" button spawns a context-primed agent session that re-loads a stale backlog item's forgotten context before you decide — in an elevatable terminal-backed modal.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/decision-desk.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Decision Desk</div>
-      <div class="card-desc">One prepared decision a day. The open pile becomes completed staff work, answered with Do it / Drop it / Close, executed and committed on yes. An experiment run before restructuring anything.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/clarity-pass.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Clarity Pass</div>
-      <div class="card-desc">Revising publication prose with meaning held fixed. Citations, numbers and quotes are script-checked, hedges read-checked, and the loop converges on metrics, a read-through and a fresh reader.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/instrument-trust.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Instrument Trust</div>
-      <div class="card-desc">A check that didn't run is indistinguishable from one that passed — making an autonomous system's own reports falsifiable: measured-or-omitted values, derived scopes, live-mode headers.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/knowledge-base.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Knowledge Base</div>
-      <div class="card-desc">Wiki-style knowledge store with wikilinks, nightly librarian consolidation, and cross-project CLI access.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/fleet-memory.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Fleet Memory</div>
-      <div class="card-desc">One git-mastered memory index projected into every machine's runtime, with a per-machine local section — and blind copy in only one direction.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/service-registry.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Service Registry</div>
-      <div class="card-desc">Declarative service registration with liveness pinging and client-side host rewriting for remote access.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/audio-pipeline.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Audio Pipeline</div>
-      <div class="card-desc">Document-to-speech where the rewrite-into-spoken-form step matters more than the engine, with content-hashed caching.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/gpu-tenancy.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">GPU Tenancy</div>
-      <div class="card-desc">One door in front of three ~20 GB tenants on a 24 GB card — arbitration by chokepoint rather than cooperation, admission by memory budget, and a <code>503</code> that names the holder.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/figure-generation.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Figure Generation</div>
-      <div class="card-desc">Paper figures from one agent session — SVG code for structure, JSON captions for pictures; the caption, not the image, is the artifact under iteration.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/narrated-video.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Narrated Video</div>
-      <div class="card-desc">One storyboard pairs what is said with what is shown. The narration sets the timing, every clip is transcribed and checked against its line, and loudness is measured per shot.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/interactive-artefacts.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Interactive Artefacts</div>
-      <div class="card-desc">Reports that collect their own review — choice widgets and comments persisting to sidecars, and live JSONL worklogs that freeze into commentable reports.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/desktop-launcher.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">Desktop Launcher</div>
-      <div class="card-desc">A native Wails shell managing multiple local and remote web-app instances, each in its own state-preserving iframe.</div>
-    </a>
-    <a class="card" href="viewer.html?file=patterns/xr-situation-room.md">
-      <span class="card-tag tag-pattern">Pattern</span>
-      <div class="card-title">The Situation Room</div>
-      <div class="card-desc">A spatial WebXR surface for a fleet of agent sessions — a watchtower with a seat, not a workspace: notice, turn to, converse.</div>
+      <div class="card-title">Commit Lock</div>
+      <div class="card-desc">Concurrent agent sessions in one clone share one index and one HEAD. A small lock keeps them from shipping each other's work.</div>
     </a>
     <a class="card" href="viewer.html?file=patterns/machine-fleet.md">
       <span class="card-tag tag-pattern">Pattern</span>
       <div class="card-title">Machine Fleet</div>
-      <div class="card-desc">A git-tracked machine registry, channels chosen by what's moving, and backend switching via a port-per-machine reverse proxy — port = machine, from anywhere.</div>
+      <div class="card-desc">One hub on many machines: a git-tracked registry, channels chosen by what's moving, and any machine's UI from anywhere.</div>
+    </a>
+    <a class="card" href="viewer.html?file=patterns/fleet-memory.md">
+      <span class="card-tag tag-pattern">Pattern</span>
+      <div class="card-title">Fleet Memory</div>
+      <div class="card-desc">One git-mastered memory index projected into each machine, with a local section — and blind copy in one direction only.</div>
+    </a>
+    <a class="card" href="viewer.html?file=patterns/knowledge-base.md">
+      <span class="card-tag tag-pattern">Pattern</span>
+      <div class="card-title">Knowledge Base</div>
+      <div class="card-desc">A wiki compiled nightly from what the system learns, readable from every project.</div>
+    </a>
+    <a class="card" href="viewer.html?file=patterns/web-workspace.md">
+      <span class="card-tag tag-pattern">Pattern</span>
+      <div class="card-title">Web Workspace</div>
+      <div class="card-desc">The browser as the agent's desktop: panels, notifications and phone push, a service registry and a native shell.</div>
+    </a>
+    <a class="card" href="viewer.html?file=patterns/task-system.md">
+      <span class="card-tag tag-pattern">Pattern</span>
+      <div class="card-title">Task System</div>
+      <div class="card-desc">Markdown tasks across projects, agent-filed considerations routed to handlers, and discussions primed with forgotten context.</div>
+    </a>
+    <a class="card" href="viewer.html?file=patterns/decision-desk.md">
+      <span class="card-tag tag-pattern">Pattern</span>
+      <div class="card-title">Decision Desk</div>
+      <div class="card-desc">One prepared decision a day: the open pile turned into completed staff work, answered with a click and executed on yes.</div>
+    </a>
+    <a class="card" href="viewer.html?file=patterns/interactive-artefacts.md">
+      <span class="card-tag tag-pattern">Pattern</span>
+      <div class="card-title">Interactive Artefacts</div>
+      <div class="card-desc">Reports that collect their own review, live worklogs that freeze into commentable reports, and a project map that reports without steering.</div>
+    </a>
+    <a class="card" href="viewer.html?file=patterns/overnight-pipeline.md">
+      <span class="card-tag tag-pattern">Pattern</span>
+      <div class="card-title">Overnight Pipeline</div>
+      <div class="card-desc">A scheduler that injects prompts into named sessions, and a local/cloud pipeline where git is the trust boundary.</div>
+    </a>
+    <a class="card" href="viewer.html?file=patterns/instrument-trust.md">
+      <span class="card-tag tag-pattern">Pattern</span>
+      <div class="card-title">Instrument Trust</div>
+      <div class="card-desc">Making the system's own checks falsifiable — a check that didn't run looks exactly like one that passed.</div>
+    </a>
+    <a class="card" href="viewer.html?file=patterns/capabilities.md">
+      <span class="card-tag tag-pattern">Pattern</span>
+      <div class="card-title">Capabilities</div>
+      <div class="card-desc">Chat bridge, deploy by push, audio narration, narrated video, figures, clarity pass, GPU tenancy and a spatial client: one reusable design choice from each.</div>
+    </a>
+    <a class="card" href="viewer.html?file=patterns/echo-generation.md">
+      <span class="card-tag tag-pattern">Pattern</span>
+      <div class="card-title">Echo Generation</div>
+      <div class="card-desc">Publishing knowledge from a private repo by writing fresh descriptions, never copying and redacting.</div>
     </a>
   </div>
 </div>
 
-<!-- Solutions -->
 <div class="section">
   <div class="section-header">
-    <h2>Solutions</h2>
-    <p>Edge cases and platform quirks that took real debugging time</p>
+    <h2>Field Notes</h2>
+    <p>Brief tips from problems solved along the way</p>
   </div>
   <div class="cards">
-    <a class="card" href="viewer.html?file=solutions/pty-line-endings.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">PTY Line Endings</div>
-      <div class="card-desc">Why sending \r\n to a terminal on Windows produces a continuation prompt instead of executing.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/venv-node-integration.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Venv + Node.js</div>
-      <div class="card-desc">Pin both the Python interpreter and its output encoding when Node.js shells out — PATH and the OS locale aren't enough.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/claude-detection.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Agent Detection</div>
-      <div class="card-desc">Detecting when an AI agent is running in a terminal — hooks for accuracy, PTY scanning for resilience.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/process-lifecycle.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Process Lifecycle</div>
-      <div class="card-desc">npm start orphans child processes when killed. Run node directly.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/silent-bind-degradation.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Silent Bind Degradation</div>
-      <div class="card-desc">A "best-effort" secondary bind hits a restart race and silently runs loopback-only. Retry the failure you understand; crash on the one you don't.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/pwd-p4-leak.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Inherited PWD Leak</div>
-      <div class="card-desc">A spawned shell inherits PWD from its parent, and a config-walking tool trusts it over the real working directory. Strip it.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/inherited-environment.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Inherited Environment</div>
-      <div class="card-desc">A long-lived server's environment is an ancestor's snapshot. A split home on domain-joined machines, and session markers leaked into every terminal. Restarting the server didn't help.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/dropbox-file-locking.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Cloud Sync Locking</div>
-      <div class="card-desc">Build tools fail when Dropbox locks files mid-write. Stop sync, build, restart.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/windows-shell-quirks.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Windows Shell Quirks</div>
-      <div class="card-desc">Encoding, paths, null redirection, and other surprises when building agent tools on Windows.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/cross-platform.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Cross-Platform Seams</div>
-      <div class="card-desc">Where one repo on Windows and macOS clones actually breaks — BSD vs GNU sed flags, machine identity, OS-specific labels.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/xterm-upgrade.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">xterm.js Upgrade</div>
-      <div class="card-desc">Migrating from xterm.js 5.x to 6.x — scrollbar init, double output, and changed scroll APIs.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/offline-first-model-serving.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Offline-First Model Serving</div>
-      <div class="card-desc">Fully cached weights, dead server — an expired auth token in an online validation probe. Local serving must never depend on network validation.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/stale-prompt-delivery.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Stale Prompt Delivery</div>
-      <div class="card-desc">A prompt or config fix is in force when the consuming run's checkout contains it — not when you commit it. Verify at the run's own commit before blaming the rule.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/fswatch-atomic-writes.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Hot Reload vs Atomic Writes</div>
-      <div class="card-desc">A config watcher that acts only on <code>change</code> ignores editors' rename-over writes. Added jobs never fire, removed ones keep firing, and nothing logs an error.</div>
-    </a>
-    <a class="card" href="viewer.html?file=solutions/transient-git-einval.md">
-      <span class="card-tag tag-solution">Solution</span>
-      <div class="card-title">Transient git EINVAL</div>
-      <div class="card-desc">Transient <code>Invalid argument</code> writes inside <code>.git/objects</code> under cloud sync — an open ledger, a pre-declared verdict lane, and the probe that tells retry from stop.</div>
+    <a class="card" href="viewer.html?file=solutions/field-notes.md">
+      <span class="card-tag tag-solution">Notes</span>
+      <div class="card-title">Field Notes</div>
+      <div class="card-desc">Short tips from problems solved along the way — agent and terminal integration, processes and restarts, Windows quirks, sync folders and git, prompts and models.</div>
     </a>
   </div>
 </div>

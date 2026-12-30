@@ -2,42 +2,56 @@
 
 ## Problem
 
-An agent that writes HTML reports — design docs, research summaries, comparison pages — creates a review problem: the human reads the report in a browser, forms decisions and objections, and then has to *transcribe* them into a chat message or a task, detached from the places in the document they refer to. Feedback arrives lossy, late, or not at all. And a long-running agent task has the mirror problem: while it works for an hour, the human has no window into progress except asking.
+An agent that writes HTML reports, such as design docs, research summaries and comparisons, creates a review problem. The human reads the report in a browser, forms decisions and objections, and then has to transcribe them into a chat message or a task, away from the passages they refer to. Feedback arrives incomplete, late or not at all. A long agent task has the mirror problem: while it works for an hour, the human can see progress only by asking.
 
 ## Approach
 
-Two mechanisms, one philosophy: the artifact itself is the interface, and everything persists to plain files beside it.
+The artefact itself is the interface, and everything it collects persists to plain files beside it. Three mechanisms share that idea.
 
-**Annotation layer.** Reports carry small declarative markup at decision points — `data-choice="key" data-options="A|B"` renders as a clickable choice widget; headings get anchors (explicit `data-anchor`, plus auto-anchored `h2`/`h3` from slugified text); a single script tag (relative URL, last in body) activates widgets and adds comment affordances to anchored sections. Every choice click and comment saves immediately to a sidecar file next to the artifact — `<stem>.annotations.json`, a latest-state document, not an event log. An explicit **Submit review** bundles everything unsent into *one* work item routed into the agent's consideration queue (see [considerations-and-handlers.md](considerations-and-handlers.md)) with an apply-feedback handler: choices are recorded decisions to propagate; comments are edits to make or questions to surface.
+### Annotation layer
 
-Ownership follows the filesystem: the sidecar lives with the artifact, and the owning project is resolved by longest-prefix match of the artifact's path against registered project roots — the same trust anchor used everywhere else. Feedback about a document lands in the project that generated it, not in the hub.
-
-Because anchoring is derived (auto-anchored headings) and the script is injected server-side when serving any registered HTML document, the **entire back catalogue becomes commentable without regenerating anything**. Old reports written before the mechanism existed grow comment affordances the next time they're opened.
-
-**Worklogs.** A long task appends events to a JSONL file (`docs/worklogs/<slug>.jsonl`) via a CLI — locally, no server required to emit. Events are `{ts, type: meta|step|note|result|error|final, title, md, img}`. A generic viewer polls the file every couple of seconds and renders a live timeline, screenshots included. When the task ends, a finalize step renders the log into a static HTML report with per-step anchors and the annotation script tag — so a finished worklog *is* an interactive artifact and inherits the whole review layer for free. The rule that keeps this clean: **the log is JSONL events plus a generic renderer, never append-to-HTML.** HTML is a render target, not a data format.
-
-## Implementation
-
-The authoring contract is deliberately tiny — a report author (usually the agent itself, via a skill convention) writes:
+Reports carry small declarative markup at decision points. One script tag, loaded from a relative URL, turns that markup into widgets:
 
 ```html
-<h2>Storage layout</h2>            <!-- auto-anchored from slug -->
+<h2>Storage layout</h2>            <!-- auto-anchored from its text -->
 <div data-choice="storage" data-options="sidecar|central-db"></div>
-...
 <script src="/artefact.js"></script>  <!-- relative URL, never a host -->
 ```
 
-Server side is three small routes (state / annotate / submit) plus the worklog routes (parse, list by scan, serve assets, finalize). The sidecar write is atomic-rename with a bounded retry on permission errors, because sync clients (Dropbox et al.) briefly lock freshly-written files.
+Choices render as clickable options, and anchored sections get comment affordances. Each click or comment is saved at once to a sidecar file, `<stem>.annotations.json`, next to the artefact. **The sidecar holds the latest state, not a history of clicks**, because its reader is an agent asking what the reviewer currently wants. Changing a choice overwrites it and deleting a comment removes it.
 
-Submission files **one** consideration per review, not one per annotation. The agent's queue gets "a review of report X arrived: 2 decisions, 5 comments," and the handler works through the sidecar. Per-annotation filing would spam the queue and lose the review's coherence as a unit.
+A **Submit review** button bundles everything unsent into one consideration ([task-system.md](task-system.md)) for an apply-feedback handler. Choices are decisions to propagate, and comments are edits to make or questions to raise. Filing one item per review rather than one per annotation keeps the queue readable and keeps the review together as a unit.
+
+Ownership follows the filesystem. The owning project is found by longest-prefix match of the artefact's path against registered project roots, so feedback lands in the project that produced the document.
+
+Headings are anchored automatically and the server injects the script when it serves any registered HTML document. As a result **old reports become commentable without being regenerated**. Prose review also needs comments on a sentence, so any selected text can be commented on. The selection is stored inside the comment as leading `> ` quote lines and re-attached on load by finding the quote in the page. The quote survives regeneration of the document as long as the sentence does.
+
+### Worklogs
+
+A long task appends events to a JSONL file through a CLI, which works locally with no server running. Events have the shape `{ts, type: meta|step|note|result|error|final, title, md, img}`. A generic viewer polls the file every couple of seconds and renders a live timeline, screenshots included. When the task ends, a finalize step renders the log into a static HTML report with per-step anchors and the annotation script, so a finished worklog is itself an interactive artefact.
+
+**The log is JSONL plus a generic renderer. Never append to HTML.** HTML is a render target and should not be used to store data.
+
+### Project map
+
+The timeline records what happened. A `map` event in the same file records where things stand: the parts the work breaks into, each with a status (`done`, `in_progress`, `not_started`, or `stuck` with what it is waiting on) and the evidence files it is judged by. Evidence is files rather than git, because work in progress often sits in uncommitted or untracked files. Each source is stamped by size and content hash, since sync clients rewrite modification times.
+
+A read-only subagent draws the map. Each call first re-stamps the sources and appends nothing if none have changed, which is the usual case. Between redraws the main session tags its steps with a part and a status, and turns each new request from the user into a part straight away. Otherwise a new request does not show on the map until the next redraw. The viewer turns its header amber after eight untagged events.
+
+**The map reports and never steers.** Its suggested next step and open decisions are only suggestions, and the main session acts within what it was already authorised to do. The design was adapted from a published agent workflow, and that workflow's autonomy rules (follow the map's next step, act on unanswered defaults) were deliberately left out.
 
 ## Gotchas
 
-- **Same-origin by construction, relative URLs only.** The reader serves artifacts through a document route on the same origin, so the annotation script can call the API with relative URLs — which also makes it work unchanged over the VPN from other machines. Opened as `file://`, the script simply isn't reachable and the report degrades to static HTML. Hardcoding a host anywhere in the script breaks exactly the remote case you want.
-- **Sidecar is latest-state, not an event log.** The consumer is an agent session reading "what does the reviewer currently want" — history of clicks is noise. Removing a comment removes it; changing a choice overwrites it.
-- **Pull, don't ping.** Submitting a review files the consideration and stops. The agent's queue-draining cadence picks it up. The synchronous "discuss this now" case is a different mechanism (a context-primed conversation), not a faster version of this one.
-- **Polling beats WebSocket for worklog viewing.** The viewer is a static page reading an append-only file through a parse endpoint; a 2-second poll that stops on the `final` event is simpler than connection management and plenty live for a human watching a build.
-- **The convention only proves out in anger.** The first real use of a worklog on a genuine long task, and the first real review traveling widgets → sidecar → consideration → applied edits, both surfaced adjustments no amount of design review found. Ship the minimal loop and run something real through it before adding surface.
-- **Comment on any text, anchored by quote.** Heading anchors cover most documents, but prose review needs comments on a sentence. The reader now lets you select any text and comment on it. The selection is stored inside the comment itself as leading `> ` quote lines, and on load the comment re-attaches by finding the quote in the page. It is entirely client-side, with no new server route and no new sidecar field. The quote is the anchor, so it survives regeneration of the document as long as the sentence survives, and when the sentence is gone the comment still reads sensibly.
-- **The same answer channel works outside documents.** A notification modal can carry a thread label and an id, adding a comment field and decision buttons. A click posts to the thread's event log exactly as a review would. That turns "asking the human" into a one-click round trip whose answer lands durably, whether or not a session is listening. See [decision-desk.md](decision-desk.md).
-- **Review of an edit wants a diff, not a document.** For prose revisions, a sentence-aligned side-by-side diff with a Keep / Revert / Discuss choice per change carries the review better than comments on the finished text. It is generated as an ordinary interactive report, so the choices persist through the same sidecar. See [clarity-pass.md](clarity-pass.md).
+- **Use relative URLs only.** Artefacts are served from the same origin as the API, so the script works unchanged when the workspace is opened from another machine. A hard-coded host breaks exactly that case. Opened as `file://`, the report falls back to static HTML.
+- **Write the sidecar atomically, with a short retry.** Sync clients briefly lock freshly written files, so the atomic rename retries on permission errors.
+- **The agent pulls reviews in its own time.** Submitting a review files the consideration and stops, and the agent's normal queue cadence picks it up. A conversation about an item right now is a separate mechanism, the Discuss button in [task-system.md](task-system.md).
+- **Polling is enough for worklogs.** A two-second poll that stops at the `final` event is simpler than managing a WebSocket and is live enough for a person watching.
+- **Run something real through it early.** The first genuine long task and the first real review both showed adjustments that design review had missed.
+- **The same answer channel works outside documents.** A notification modal can carry a thread id with a comment field and decision buttons, and a click goes to the thread's event log just as a review would. See [decision-desk.md](decision-desk.md).
+- **Review an edit as a diff.** For prose revisions, a sentence-aligned side-by-side diff with Keep, Revert or Discuss on each change works better than comments on the finished text. It is an ordinary interactive report, so the choices persist the same way. See the clarity pass in [capabilities.md](capabilities.md).
+
+## Related
+
+- [task-system.md](task-system.md): considerations and their handlers
+- [web-workspace.md](web-workspace.md): the reader and notification modals
+- [decision-desk.md](decision-desk.md): one prepared decision a day

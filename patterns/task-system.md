@@ -2,154 +2,86 @@
 
 ## Problem
 
-When an agent coordinates work across many projects — each in its own directory, its own repo, its own lifecycle — task visibility fragments. What's overdue across all of them? What tasks are queued for overnight autonomous work? What came in yesterday that hasn't been routed yet?
+An agent that coordinates work across many projects fragments task visibility. What is overdue anywhere? What is queued for overnight work? What came in yesterday and has not been routed? A database answers these questions, but it brings migrations, IDs and a query layer before it has earned them, and it is something the human cannot open in a text editor to fix.
 
-A database is the obvious answer, but it buys complexity before it earns it: migrations, IDs, a query layer, and something the user can't simply open in a text editor to fix when something goes wrong. The alternative is to make the storage format so simple that it's greppable, diffable in git, and hand-editable in any editor — and then build one authoritative parser that every consumer calls.
+Once the agent also runs unattended, a second problem appears. It files suggestions of its own faster than anyone reads them, and the human's real backlog disappears under them. In this project agent-filed items reached around 78% of the list.
 
 ## Approach
 
-Plain markdown files hold the tasks. One Python CLI is the sole parser. Everything else — a web UI, a morning briefing script, an AI agent — calls that CLI with `--json` and consumes the output. No consumer reimplements deadline logic or tag parsing.
-
-```
-tasks/<shorthand>.md        one file per project
-      ↓
-rtasks.py --json            single parser, structured output
-      ↓
-tasks.js                    thin Node.js execFile wrapper
-      ↓
-web UI panels               browser, WebSocket broadcast
-```
-
-The storage is shallow enough that a builder can grep the task files directly when debugging, audit them in git history, or edit them with sed. The parsing layer exists so no one has to parse them manually at runtime.
-
-### Task file format
-
-Each project has one markdown file with this structure:
+**Plain markdown files hold the tasks, and one CLI is the only parser.** Every other consumer (the web UI, a morning briefing, an agent) calls the CLI with `--json` and uses its output. No consumer reimplements deadline logic or tag parsing, so changing how tasks are read means changing one file.
 
 ```markdown
 # Project Name
 
 ## Tasks
-ONGOING: Short description of continuous background work
 - [ ] Open task with no deadline #next
 - [ ] Task with deadline (Apr 15)
-- [ ] Task eligible for agent work #auto (2026-06-20)
+- [ ] Task eligible for autonomous work #auto
+- [ ] A suggestion the agent filed #agent #wiki-drift
 - [x] Completed task ✓
 ```
 
-The format has four intentional properties:
+Checkbox lines are the only structured data; everything else in the file is ignored. Deadlines sit in a trailing parenthesis, and tags are inline hashtags that the CLI preserves when it rewrites a line. A central registry maps project shorthands to paths, and an inbox file holds captured items until they are routed to a project.
 
-1. **Checkbox lines are the only structured data.** Everything else — headers, prose sections, comments — is noise-tolerant. The parser skips non-checkbox lines.
-2. **Deadlines are parenthesized at the end.** This makes them visually distinct and easy to strip when displaying task text. Accepted forms: ISO dates (`2026-04-15`), month + day (`Apr 15`), month + year (`March 2026`), and vague qualifiers (`Early March 2026` → day 10, `Late March 2026` → day 25).
-3. **Tags are inline hashtags.** `#next` marks working-set tasks for today. `#auto` marks tasks eligible for autonomous overnight work. `#agent` marks a *consideration* — an item the agent filed, not work the human committed to — which is structurally separated from the committed task list (see Considerations below). Tags survive edits — the CLI preserves them when rewriting task lines.
-4. **The `✓` on completed lines is additive, not structural.** The checkbox state `[x]` is the parse signal; the tick is decoration.
+Urgency is never stored. Overdue, today, this week and so on are computed from the deadline and today's date on every read, so there is nothing to keep in sync. Mutations find tasks by case-insensitive substring match rather than by ID. That keeps the CLI quick to use, but it means descriptions within a project need to be distinct.
 
-### Project registry
+## Considerations: the agent's pile
 
-A central JSON file (`projects.json`) maps shorthand identifiers to project paths and metadata. The CLI reads this to resolve `rtasks list myproject` → the actual file on disk. The registry is gitignored on the primary machine and falls back to raven-only mode when absent — so cloud clones and CI can still call `rtasks` for the assistant project without the full local config.
-
-### Two-location storage
-
-Tasks live in one of two places:
-
-1. **Project-local** — `tasks.md` in the project root. Keeps the task list alongside the code, versioned with the project.
-2. **Central** — `tasks/<shorthand>.md` in the assistant's repo. For projects without a codebase: committee work, grant applications, external obligations.
-
-Project-local takes precedence. If both exist, the CLI emits a conflict warning rather than silently picking one. The presence of both is always a user mistake to fix, not a state to auto-resolve.
-
-### Inbox
-
-`inbox.md` is a flat capture buffer — task ideas that aren't ready to route. Items can carry `@shorthand` tags as a routing hint. The workflow is capture-first, route-later: `rtasks inbox add "Thing I should do"`, then `rtasks inbox move 0 myproject` when you have context to assign it.
-
-### Considerations
-
-Once an agent runs unattended and files suggestions of its own, a second class of item appears: the **consideration** — an `#agent`-tagged line with no lane and no deadline. These are computed as a distinct set from the committed tasks and deliberately *excluded* from the "untriaged" count, so the agent's firehose never crowds the human's real backlog. Each consideration's category tag routes it to a handler that does the work, and a `promote` command strips `#agent` to graduate one into committed work. The mechanics — category→handler routing, the trust bar, the convergence model — are their own pattern: [considerations-and-handlers.md](considerations-and-handlers.md). The point here is only that the *same task file and the same parser* carry both human tasks and agent considerations; the split is a derived view, not a separate store.
-
-## Implementation
-
-### Deadline parsing and year inference
-
-The deadline parser handles multiple formats because task writers don't want to stop and look up the ISO date. The interesting part is year defaulting: when a date is specified without a year (e.g., `Apr 15`), the parser defaults to the current year but bumps to next year if the resulting date is more than 90 days in the past. The threshold is 90 days, not "already passed", to account for deadlines entered slightly late.
+An agent-filed item is a **consideration**. It carries a provenance tag (`#agent`), no priority lane and no deadline. It lives in the same file and goes through the same parser as human tasks, but it is computed as a separate set and excluded from the count of items the human is asked to triage:
 
 ```python
-def smart_year(month_idx, day):
-    today = date.today()
-    candidate = date(today.year, month_idx + 1, day)
-    if (today - candidate).days > 90:
-        return today.year + 1
-    return today.year
+consideration = bool(tags & {"agent", "consideration"}) and not has_lane and deadline is None
+untriaged = not has_lane and not dropped and not consideration and deadline is None
 ```
 
-Vague month qualifiers map to mid-month anchor days: `Early` → 10th, `Late` → 25th, unqualified or `Mid` → 15th. These are approximate by design — they give the urgency calculator something to work with without pretending false precision.
+That one exclusion took the "you have N things to triage" banner from dozens to a couple. A `promote` command strips `#agent` and turns a consideration into committed work; `drop` dismisses it.
 
-### Urgency grouping
+Separating the pile is not enough on its own, because it regenerates every night and an undrained pile is a second graveyard. So each consideration also carries a **category tag**, and the category selects a **handler** that does the work:
 
-The overview groups all open tasks across all projects by urgency bucket, computed fresh on each read:
+| category | handler | runs unattended? |
+|---|---|---|
+| wiki-drift, optional-cleanup | safe-edit | yes, safe-list only |
+| verification | verify | yes, with a trust bar |
+| decision, status | decide, surface | no, the human's call |
+| investigation | investigate | no, handed to a research agent |
+| code | prepare-diff | no, the human reviews the diff |
+| uncategorised | review | no, shown to the human |
 
-- **overdue** — deadline in the past
-- **today** — due today
-- **this-week** — 1–7 days out
-- **next-week** — 8–14 days
-- **upcoming** — 15+ days
-- **no-deadline** — undated tasks, shown last
+The map is defined once, in the parser, with a fixed priority when an item has several category tags. The UI only presents the resolved handler and never re-derives it, so a consideration cannot route two ways depending on who is looking. Unknown categories fall back to `review`, which is never run automatically.
 
-There is no stored urgency. Urgency is a function of (deadline, today). This means the urgency shown is always current, and there's nothing to keep in sync.
+### Where the danger is
 
-### Fuzzy matching for mutations
+The first design sent all verification items to a human to be safe. That was too coarse. **The danger is marking something done without doing it, and acting is not dangerous in itself.** A handler may run unattended if and only if it does the verb with inspectable evidence and stops when in doubt. The verify handler finds the primary source and tries to refute the claim, resolves most items itself, and surfaces only the inconclusive ones.
 
-Write operations (done, edit, next, top) identify tasks by fuzzy substring match against the tag-stripped task text, case-insensitive. There are no task IDs. `rtasks done myproject "feature"` matches the first open task whose text contains "feature".
+The project's existing `#auto` tag was not reused for this. The overnight worker behind it researches and writes reports, so tagging drift `#auto` would have produced reports about drift instead of fixes.
 
-This is a deliberate tradeoff: it makes CLI use natural and fast (no copying IDs), but task descriptions within a project should be distinctive. The `done` command finds the first match and stops; the edit warning fires when the replacement text is suspiciously shorter than the original, as a guard against confusing substring substitution with full-body replacement.
+### The handler contract
 
-### Single parser contract
+1. **Check the premise first.** Before any edit, confirm that what the consideration describes is still true of the current file. If it is not, skip and flag. On the first live drain this caught two items that other work had already made stale.
+2. **Safe-list only.** Prose in wiki and docs and additive notes may be edited unattended. Skill code, settings, permissions and anything touching security are surfaced.
+3. **One commit per file**, so any change reverts with one command.
+4. **Log every action** (edited, verified, skipped, routed) as one JSON line. The UI's review surface reads the same log, and each row shows a copyable revert command. The UI never runs git itself.
+5. **Local executes, cloud proposes.** Edits run locally behind the commit lock ([gitlock.md](gitlock.md)). A web-exposed cloud agent runs the same handler as a dry run.
 
-The `--json` flag on any subcommand returns structured JSON to stdout. This is the integration contract for everything that isn't a human at a terminal:
+## Discussing a stale item
 
-```bash
-rtasks --json               # full overview: all projects, all tasks, inbox
-rtasks --json list myproj   # one project's task list with parsed deadlines
-rtasks --json add myproj "text"
-```
+Backlog items lose their context before their content. A task filed three weeks ago still reads clearly, but nobody remembers why it was filed, what files it points at or whether its premise still holds. Reconstructing that is tedious, so the item sits.
 
-The Node.js wrapper (`web-ui/lib/tasks.js`) is ~130 lines: find the right Python binary (prefer the project venv, fall back to a known path, fall back to system), call `execFile` with `--json`, parse the result. The wrapper exports named functions (`getOverview`, `listProject`, `addTask`, etc.) that the web server calls. The wrapper doesn't interpret the output — it just passes it through. If parsing behavior needs to change, only `rtasks.py` changes.
+Each item therefore has a **Discuss** button. It opens a fresh agent session in a modal, primed with the item. Before the human types anything, the agent finds the commit that added the line (`git log -S` on a distinctive phrase), opens the files it names and checks whether its premise is still true. It opens with a reorientation, for example: "this was filed by the nightly pass; the file has since been rewritten and the citation is already correct, so the premise is stale."
 
-```javascript
-function rtasks(...args) {
-  return new Promise((resolve, reject) => {
-    execFile(PYTHON, [RTASKS_SCRIPT, '--json', ...args], {
-      timeout: 15000,
-      env: { ...process.env, PYTHONUTF8: '1' },
-    }, (err, stdout, stderr) => {
-      if (err) { reject(...); return; }
-      resolve(JSON.parse(stdout));
-    });
-  });
-}
-```
+The conversation should end in a disposition: promote, dismiss, edit, file a follow-up, or record that no change is needed. The agent offers the moves that fit and performs the one chosen. Reconstruction is kept proportionate, so a one-line task gets one `git log` and one file read.
 
-The `PYTHONUTF8: '1'` environment variable is load-bearing on Windows: the default console encoding is cp1252, which can't represent the `✓` completion character. Setting it at invocation time avoids requiring callers to configure their environment.
-
-### Orphan task files
-
-Task files in `tasks/` that have no matching `projects.json` entry are "orphans." The CLI picks them up automatically by scanning the directory. Orphans use YAML frontmatter to supply the description that would otherwise come from the registry:
-
-```markdown
----
-description: Short project description
----
-# Project Name
-
-## Tasks
-- [ ] Some task
-```
-
-This means a project can be fully tracked through its task file alone, with the registry entry added later when there's a path to resolve.
+Each discussion is a JSON file in a gitignored directory, and that file is both the pile entry and the priming input. Discussions are deliberately not threads ([threads.md](threads.md)). They are short-lived and scoped to one item, though they can be resumed or moved into a full terminal tab if they grow into real work. They have no archiving or expiry, because nobody knew how they would be used.
 
 ## Gotchas
 
-- **Fuzzy match finds the first hit.** If two tasks share a word, `rtasks done myproj "submit"` marks the first one. Keep task descriptions distinct within a project, or be more specific in the match string.
-- **Year inference surprises on historical tasks.** If you're recording a task that was genuinely due three months ago (for tracking completed work), the year bumps to next year. Use explicit ISO dates for historical entries.
-- **projects.json is gitignored.** It contains project paths and names that are local-machine-specific and potentially private. Cloud agents and fresh clones run in raven-only mode and can only see tasks for the assistant project itself — they can't reach tasks for other tracked projects. This is a privacy boundary, not a bug.
-- **Conflict detection is a warning, not a block.** If both `tasks.md` and `tasks/<shorthand>.md` exist for a project, the CLI warns and uses the project-local file. The warning shows up in `--json` output as a `conflict: true` field — the web UI surfaces it as a badge, not a blocker.
-- **Deadline substitution replaces trailing parens.** The `substitute_due` function detects any trailing `(...)` group that looks like a date and replaces it in place rather than appending a second parenthetical. If the trailing group isn't date-shaped (e.g., `(see above)`), it's left alone and the new date is appended.
-- **Python venv resolution is explicit.** On Windows, `execFile('python', ...)` from Node hits the system Python, not the venv. The wrapper walks: `VIRTUAL_ENV` env var → known venv path → `'python'`. Projects on other platforms should apply the same pattern rather than assuming `python` resolves correctly from a spawned process.
+- **Substring matching acts on the first hit.** If two tasks share a word, be more specific in the match string.
+- **The registry is gitignored.** Cloud clones and fresh checkouts see only the hub project's own tasks. This is a privacy boundary.
+- **A task file in two places is a warning, not a block.** The CLI uses the project-local file and reports `conflict: true`, which the UI shows as a badge.
+- **Keep the triage set and the consideration set disjoint in one expression.** If a refactor lets considerations leak back into the untriaged count, the agent's noise refills the human's banner.
+
+## Related
+
+- [decision-desk.md](decision-desk.md): one prepared decision a day, drawn from this pile
+- [interactive-artefacts.md](interactive-artefacts.md): reviews of reports arrive as considerations
+- [overnight-pipeline.md](overnight-pipeline.md): where considerations are filed and drained

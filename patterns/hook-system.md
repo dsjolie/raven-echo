@@ -1,180 +1,77 @@
-# Hook System: Agent Lifecycle Events as Extension Points
+# Hook System and the Guard
 
 ## Problem
 
-An AI coding agent runs in a terminal, issuing tool calls — shell commands, file reads, web fetches, and more. You want to integrate that agent into a broader environment: notify a web UI when it starts, enforce security policies during autonomous work, catch bad command patterns before they cause problems. You have no access to the agent's source code.
-
-The naive approach is to wrap every tool call with custom logic in your prompts, or to instruct the agent to self-check before acting. Both are fragile: the agent can drift from instructions, and prompts don't survive context changes. What you need is an out-of-band mechanism that fires reliably regardless of what the agent was told.
+You want to integrate a coding agent into a wider environment: tell a web UI when a session starts, keep the agent away from patterns that cause trouble, enforce a policy during unattended work. You have no access to the agent's source. Instructions in prompts drift and do not survive context changes, so you need an out-of-band mechanism that fires whatever the agent was told.
 
 ## Approach
 
-Claude Code fires shell commands at each lifecycle event: session start, tool use requests (before the tool runs), tool use completions, permission escalation requests, and session stop. Each hook is a shell command that receives structured JSON on stdin describing the event. The hook communicates back through two channels:
+Claude Code runs a shell command at each lifecycle event (session start, before and after each tool call, permission requests, stop) and passes the event as JSON on stdin. The hook answers in two ways. The **exit code** is the coarse signal: `0` allows, `2` blocks with stderr shown to the agent, and on permission events `1` falls through to normal behaviour. **Stdout JSON** carries a richer decision with an explicit allow or deny and a message.
 
-- **Exit code** — the primary signal: `0` = allow/success, `2` = block with message, `1` = fall through (for permission hooks that want to observe without deciding)
-- **Stdout JSON** — for richer decisions, a hook can print a structured decision object (`hookSpecificOutput`) that overrides the exit-code semantics with an explicit `behavior: allow/deny` and a message surfaced to the agent
+**The message is part of the API.** An agent that only sees "blocked" has to guess. One told why, and what to do instead, adapts and retries.
 
-This two-channel design matters: exit codes are coarse (allow or block), but a blocked agent that receives only an exit code can't adapt its behavior. When the deny JSON includes a message explaining *why* and suggesting what to do instead, the agent can reason about the failure and try a different approach. The message is part of the API.
+Hooks sort naturally by weight:
 
-Three complexity levels emerge naturally from what different hooks need to do.
+1. **Notification hooks** forward the event to an external system and exit, fire-and-forget with a short timeout. On `PermissionRequest` an observing hook must exit `1`; exit `0` auto-allows, turning a logging hook into a security hole. Inject a terminal id as an environment variable at spawn so events route to the right terminal.
+2. **Guidance hooks** (`PreToolUse`) inspect every call and steer the agent away from known-bad patterns. The guard below is this tier.
+3. **Hard-boundary hooks** deny anything that does not affirmatively match a policy. The sandbox workflow Raven built this tier for has been retired, but its techniques carry over: find config by walking up from `cwd` as git finds `.git/` (so the hook deactivates itself elsewhere), normalise slashes and case before containment checks, and protect the hook's own files. Subagents inherit hooks, so a boundary covers them too.
 
-### Level 1: Notification Hooks (fire-and-forget)
+`PostToolUse` hooks cannot block, since the tool already ran, but they can inject `additionalContext` into the agent's next turn. That makes them the place for reminders, such as nudging a session to release its commit lock after `git commit` ([gitlock.md](gitlock.md)). Hooks are registered per event with a tool-name matcher (empty matches all) and run in order.
 
-The simplest hooks don't affect agent behavior at all. They fire on `SessionStart`, `Stop`, or `PermissionRequest` events, forward structured data to an external system, and exit. Their only concern is correctness of the exit code: exit 0 for informational events (a non-zero exit from `SessionStart` produces a visible warning), exit 1 for permission events where the hook is only observing and wants normal behavior to continue.
+## The guard
 
-```javascript
-// notify-hook.js — stripped to essentials
-const event = process.argv[2]; // 'session-start' | 'stop' | 'permission'
+The guard is one `PreToolUse` hook plus a `PermissionRequest` companion. It exists for two reasons. Unattended work cannot issue anything that would prompt, and there is prompt fatigue: routine forms like `cd /path && cmd` or `$()` trigger permission prompts mechanically, users learn to approve without reading, and the prompts that matter go by unnoticed.
 
-let input = '';
-process.stdin.on('data', c => { input += c; });
-process.stdin.on('end', () => {
-  const data = JSON.parse(input);
-  const body = JSON.stringify({ terminal: terminalId, event, data });
+### Modes in a file, read per call
 
-  // Fire HTTP request; don't wait longer than necessary
-  const req = http.request({ hostname: 'localhost', port: PORT, path: '/api/hook',
-    method: 'POST', timeout: 5000 }, () => {
-    process.exit(event === 'permission' ? 1 : 0);
-  });
-  req.on('error', () => process.exit(event === 'permission' ? 1 : 0));
-  req.write(body);
-  req.end();
-});
+```
+~/.claude/raven-guard    # "away" | "off" | absent (= default)
 ```
 
-A subtlety: when the hook is attached to `PermissionRequest`, the exit code must be 1 (fall through), not 0 (which would auto-allow) and not 2 (which would auto-deny). The hook is a side-effect, not a decision.
+The hook reads this file on every invocation: no daemon, no IPC, and a change takes effect on the next tool call. An environment variable could not do this, because it is fixed when the session starts. Setting default deletes the file, so a fresh machine or a failed write lands in default, and the file's presence always marks a deviation.
 
-This same hook can double as a decision-maker in away mode by printing a deny JSON object when it detects the mode flag set — keeping the "away = auto-reject" logic in one place rather than scattered across hooks.
+- **Default** gives guidance. A call that would prompt for no reason is blocked with a message showing the form that will not prompt, the agent retries, and the user is never interrupted.
+- **Away** adds a whitelist for unattended work; anything else that would prompt is blocked, and the permission hook auto-denies whatever still reaches the approval layer.
+- **Off** skips everything except the commit lock, which runs in every mode because it is a correctness mechanism, not a guardrail.
 
-### Level 2: Guard Hooks (PreToolUse — guidance + gating)
+### Data-driven rules
 
-Mid-weight hooks intercept every tool call before execution. The key design choice here is where to put the policy: hard-coded patterns for stable rules that never change, but a file-based mode for behavior that needs to change at runtime without restarting the agent.
+Alongside a few hardcoded rules, the guard loads `guidance-db.json`, a list of `{pattern, tool, message}` entries promoted from the failure log during consolidation. A new guardrail becomes a data edit, and past failures become the guard's operational memory.
 
-```javascript
-// raven-guard.js — mode-file approach
-let mode = 'default';
-try { mode = fs.readFileSync(MODE_FILE, 'utf8').trim(); } catch {}
-// Missing file = default. No daemon, no IPC — just readFileSync.
+Rules are also **tagged by purpose**. The runtime passes its permission mode in the hook input. In its auto mode a classifier approves calls and nothing prompts, so prompt-avoidance rules only block legitimate work. Sessions kept turning the whole guard off to get past them, which removed the safety rules too. Prompt-avoidance rules now skip in auto (data rules opt in with `"skip_in": ["auto"]`); safety and correctness rules fire in every mode. `bypassPermissions` skips nothing, since honouring it would make it a second off switch.
 
-if (mode === 'off') process.exit(0); // fast path
+### Read what the shell will execute
 
-// Tier 1: Always-on (applies in default and away)
-if (/\bcd\s+\S+\s*&&/.test(cmd)) {
-  block('Compound cd triggers permission prompts. Use relative paths or separate calls.');
-}
+The Bash tool's `command` field carries prose as well as code (commit messages, task text, `echo` output, heredoc bodies), and token rules kept firing on sentences that mentioned a pattern. Stripping commit bodies fixed only commits. The working rule is to **blank prose for every content scan, following what the shell will run**:
 
-// Tier 2: Away mode only
-if (mode === 'away' && BLOCKED_TOOLS.has(toolName)) {
-  block(`${toolName} blocked while user is away. Use Read/Edit/Grep instead.`);
-}
-```
+1. Heredoc bodies, unless an interpreter or `ssh` sits at command position on the header line, or the delimiter is unquoted (so `$()` in the body would execute).
+2. Quoted values of `-m`, `-F`, `--message`, `--summary`.
+3. Quoted arguments of the task CLI, and of `echo`/`printf` when nothing is piped, in the first command only.
 
-The tiered structure matters because not all guardrails should apply in all contexts. Tier 1 catches patterns that cause friction regardless of mode (command substitution `$()` triggers a CC permission escalation, `cd /path &&` locks a pre-approval to one specific path). Tier 2 enforces tool-level blocking only when the human is absent.
+A double-quoted value containing `$()` or a backtick is never blanked, because the shell will expand it. Readers of deny-listed paths and the `$()` rule keep reading the raw command, so they stay on the safe side. Where a rule must match code, anchor it to **command position** (line start, or after `;`, `&&`, `||`, `(`): a rule that shipped without this blocked the commit that shipped it, because the commit message described the construction. Every test suite for text rules needs prose among its negative cases.
 
-Guards also need to handle false positives carefully. A `git commit -m "...message..."` might legitimately contain words that look like dangerous patterns in the message body. Strip commit message bodies before running pattern checks — but only for patterns that check the body content; security checks targeting shell semantics (like `$()`) still need the raw command because the shell expands those before git sees them.
+### Fail-open, deliberately and accidentally
 
-The guard's block messages are teaching material, not just stop signs. When the agent knows *why* a command was blocked and what to do instead, it adapts. A guard that says "don't do X" without explaining the alternative forces the agent to guess or ask; one that says "don't do X, do Y instead" closes the loop.
+The commit lock and the time-limited web-approve window both fail open. An advisory lock that bricks a repo, or a parse error that cuts off web access mid-task, is worse than an occasional miss. **Fail-open is right for correctness mechanisms and wrong for security checks.**
 
-Data-driven patterns extend the guard without code changes: a `guidance-db.json` file holds regex patterns with associated messages, scoped by tool name. Adding a new guardrail becomes a data edit, not a code change. Patterns sourced from past failures give the guard operational memory.
+The catch: the runtime treats any exit other than `0` or `2` as a hook error and lets the call through. **A security hook that throws fails open**, skipping every check after the throw. A guard edit left half-applied once left a call to a removed function, and every commit from a session holding the lock ran without the guard's later checks while the commit lock, placed before the throw, kept working and hid the hole. Three rules followed:
 
-### Level 3: Permission Enforcement Hooks (PreToolUse — hard boundary)
+1. Keep every intermediate state valid, or change the file in one write.
+2. Build the new version as an unregistered candidate, test it there, install with one copy, re-test the live hook.
+3. Probe after each step with a valid JSON tool call and read the exit code. A malformed probe exits `0` through the parse fallback and looks like success.
 
-Heavyweight hooks implement a security policy for sandboxed work. Unlike the guard (which guides the agent toward good behavior), permission enforcement hooks implement a hard boundary: every tool call must affirmatively match a policy or it is denied.
+### Off is sticky and silent
 
-(The spec-driven sandbox workflow this tier was built for has since been retired — the guard's away mode plus provider-sandboxed cloud sessions covered the unattended-work need with less machinery. The tier stays documented because the techniques below — walk-up config discovery, fail-open policy loading, path containment — apply to any hard-boundary hook.)
+A guard set to off stays off, and nothing reports it. The mode file was once found reading off days after it was set, and the nightly reports for those days recorded "zero guard bounces" as a property of the night. Any report asserting the absence of guard events should carry the live mode beside it ([instrument-trust.md](instrument-trust.md)). The guard also blocks its own disable command, with guidance to retry the original call first.
 
-```python
-# sandbox-hook.py — simplified
-hook_input = json.loads(sys.stdin.read())
-tool_name = hook_input["tool_name"]
-tool_input = hook_input["tool_input"]
-cwd = hook_input.get("cwd", os.getcwd())
+### Relation to auto mode
 
-config = load_config(cwd)  # walk up from cwd to find .raven-work/config.json
-if not config:
-    allow()  # no sandbox active — pass through silently
-
-if tool_name in ("Write", "Edit"):
-    resolved = resolve_path(tool_input["file_path"], cwd)
-    if not is_under(resolved, config["worktree_root"]):
-        deny(f"path outside worktree: {tool_input['file_path']}")
-    if config.get("read_only") and not any_write_path_matches(resolved, config):
-        deny("read-only profile — writes restricted")
-    allow()
-
-elif tool_name == "Bash":
-    if not any(tool_input["command"].startswith(p) for p in config["bash_allowlist"]):
-        deny(f"command not in allowlist: {first_word(tool_input['command'])}")
-    allow()
-```
-
-Several design decisions here are non-obvious:
-
-**Walk-up config discovery** mirrors how git finds `.git/`. The hook fires for all tool calls, but sandbox config only exists in sandboxed worktrees. Walking up from the current working directory to find `config.json` means the same hook binary works everywhere — it self-deactivates when no config is found.
-
-**Fail open on config load errors**. The sandbox hook is a correctness mechanism for sandboxed sessions. If it breaks (config not found, parse error), it should let the tool call through rather than brick the session. An unanticipated failure in a safety mechanism is better surfaced later than hidden behind a blocked agent.
-
-**Subagents inherit hooks**. When the main agent spawns a subagent via the `Agent` tool, the subagent runs with the same hook configuration. This means the sandbox applies to subagents automatically — no special handling needed. The `Agent` tool itself should be explicitly allowed; otherwise, spawning subagents is blocked.
-
-**Anti-tamper patterns** protect the hook's own config files. A `protected_patterns` list in the config prevents the agent from modifying `.raven-work/config.json` or the hook script itself — the very files that define the boundary.
-
-## Implementation
-
-Hooks are registered in the agent's settings file under an event-keyed structure. Each event has a list of matchers; each matcher has a tool-name filter and a list of commands to run:
-
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "",
-        "hooks": [{ "type": "command", "command": "node hooks/raven-guard.js" }]
-      },
-      {
-        "matcher": "",
-        "hooks": [{ "type": "command", "command": "python sandbox-hook.py" }]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "node hooks/gitlock-nudge.js" }]
-      }
-    ],
-    "SessionStart": [
-      {
-        "matcher": "",
-        "hooks": [{ "type": "command", "command": "node hooks/notify-hook.js session-start" }]
-      }
-    ],
-    "PermissionRequest": [
-      {
-        "matcher": "",
-        "hooks": [{ "type": "command", "command": "node hooks/away-reject.js" }]
-      }
-    ]
-  }
-}
-```
-
-An empty `matcher` string matches all tools. A specific name like `"Bash"` narrows the hook to that tool only, which matters for `PostToolUse` hooks that only care about one tool type.
-
-Multiple hooks on the same event run in order. For `PreToolUse`, this means broad-pattern hooks run before policy hooks — the guard catches patterns that should never run regardless of any policy state; a policy hook catches everything the guard doesn't explicitly address.
-
-`PostToolUse` hooks are advisory — they cannot block (the tool already ran). They can inject `additionalContext` into the agent's next input. This is the right place for reminders: the gitlock-nudge hook runs after `git commit` or `git push`, checks if the current session still holds a commit-lock, and injects a reminder to release it. Placing this in `PostToolUse` rather than `PreToolUse` ensures it doesn't interfere with the guard's pre-execution checks.
+Once the runtime's auto mode existed, every call the guard allowed still passed the classifier, so away mode could only subtract, and unattended sessions rarely stalled on prompts. Away is now a manual mode, and the nights run in default. The lasting lesson from its whitelist is general: **match the parsed command, not the text.** A whitelist that tests for an allowed program or host anywhere in the string passes any command that merely mentions one. Check the program in command position and the parsed host, and treat pipes and command substitution like the compound operators already blocked. Without that, a whitelist restrains a cooperative agent and does not contain an injected one.
 
 ## Gotchas
 
-**Silent settings failure.** An incorrectly structured settings file causes the agent to silently ignore the entire hooks configuration — no error, no warning, hooks just don't run. Validate the format against a known-working example before deploying. Test by adding a trivially visible side-effect (a log write) to confirm the hook fires at all.
-
-**Exit code 1 vs 2 on PermissionRequest.** Exit 1 from a `PermissionRequest` hook means "fall through to normal behavior" — the permission dialog appears. Exit 2 means "deny, surface my stderr as the reason." Exit 0 means "auto-allow." These three behaviors are distinct; using the wrong one produces unexpected results (a logging-only hook that accidentally auto-allows, for instance, is a security hole).
-
-**Terminal routing via environment variable.** If multiple agent terminals share a web UI, the notification hook needs to know which terminal it's running in to route events correctly. Inject a terminal-specific identifier as an environment variable when spawning the terminal (`RAVEN_TERMINAL_ID=<id>`). This variable is present for all hooks that run in that terminal.
-
-**File-based state vs. environment variables for runtime toggles.** Environment variables are set at session spawn and can't change without restarting. A mode file read fresh on each hook invocation can be toggled at any time — write a single word to the file, and the next tool call sees the new behavior. The performance cost is one `readFileSync` per tool call, which is negligible compared to actual tool execution time.
-
-**Hook latency compounds.** Every `PreToolUse` hook adds latency before the agent can act. Notification hooks should fire-and-forget (send the HTTP request, don't block waiting for the response beyond a short timeout). Guard hooks should only touch local files. Permission hooks should avoid all network I/O. A hook that takes 500ms to complete adds noticeable friction to a session with many tool calls.
-
-**Path normalization across platforms.** On Windows, paths arrive with backslashes; `resolve()` may return mixed slashes depending on how paths were constructed. Sandbox hooks doing containment checks (`is path under root?`) must normalize both sides to the same slash convention before comparing. Lowercase comparison handles case-insensitive filesystems. The common failure mode is a path that is in the worktree but compares as "outside" because the prefix check uses different slash styles.
-
-**False positives from commit message bodies.** Guardrail patterns that scan Bash commands for keywords can misfire on legitimate commit messages that happen to contain those words. A git commit command with a message body is structurally `git commit -m "...prose..."` — the prose is inert, but pattern scanners see it. Strip the quoted message body before running keyword checks, but leave the raw command intact for checks that target actual shell semantics (where the shell expands the command before git sees it).
+- **A malformed settings file disables all hooks silently.** Confirm a new hook fires with a visible side effect.
+- **A rule whose advice cannot be followed induces a bypass.** "Use the built-in Grep tool" pointed at nothing in sessions where a feature flag removed that tool, so agents searched with `awk` and `sed`, which no rule covered. Check the alternative exists where the rule fires, and cover the whole class of commands, not the one you noticed.
+- **Latency compounds.** Guidance hooks touch only local files; nothing on `PreToolUse` should wait on the network.
+- **A fresh clone has no guard until the per-user settings register it**, which is exactly during machine setup when sessions are most likely to collide.
+- **Consent in chat does not lift the runtime's classifier.** Guard edits in auto mode were refused after a verbal go-ahead, so a guard change needs a human at a permission prompt.

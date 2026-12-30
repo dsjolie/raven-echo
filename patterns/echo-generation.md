@@ -2,100 +2,55 @@
 
 ## Problem
 
-Private projects accumulate genuinely useful knowledge: architectural decisions with real rationale, edge-case fixes that took hours to find, patterns that work for non-obvious reasons. Most of it never leaves the machine.
-
-The conventional escape routes are costly. Copying the repo and manually redacting private data is error-prone — one missed reference exposes something it shouldn't, and the redacted copy immediately diverges from the source. Writing documentation by hand is slow and drifts out of date as the project evolves. Publishing individual blog posts captures only what you chose to write about on that particular day.
-
-The deeper problem: filtering a private document to make it public requires you to know exactly what's private. That knowledge is usually implicit. An automated sanitizer makes guesses; guesses leak.
+Private projects accumulate useful knowledge: decisions with real rationale, fixes that took hours, patterns that work for non-obvious reasons. Copying the repo and redacting it is error-prone, since one missed reference leaks and the copy diverges at once. Filtering requires knowing exactly what is private, and that knowledge is usually implicit, so a sanitizer guesses and guesses leak.
 
 ## Approach
 
-Instead of filtering a copy of the source, generate fresh descriptions from the source into a separate public repository. The generator reads the live project — code, configuration, skills — and writes new prose describing what exists and why. No private text is ever copied, so nothing private can be accidentally included.
+**Generate, don't filter.** The generator reads the live project and writes new prose about what exists and why into a separate public repository. No private text is copied, and the private repo's history and working state are never exposed.
 
-This is the central design decision: **generate, don't filter**. It means the output is always new writing, not a transformed version of internal docs. The generator acts as a reader and writer, not a redactor.
+Two files steer it:
 
-Two supporting artifacts define how generation works:
+- **A source map** lists, for each output document, the project files to read and the key ideas to extract. It keeps context pressure manageable and stops the generator wandering.
+- **An output guide** sets voice and privacy rules. It names what to exclude: personal names and usernames, project names other than Raven, absolute paths, content from memory or task files, and credentials. It names what to include: relative repo paths, technical detail, short illustrative code. Vague rules ("no personal information") give inconsistent results; named ones are checkable.
 
-**A source map** specifies, for each output document, exactly which project files to read. This prevents the generator from loading the entire repo into context at once (which would exhaust the AI's working memory before writing started), and it enforces scope — the generator doesn't wander.
+The guide also sets scope. The echo's value is the general approach someone could reuse when building their own agent environment, and breadth hides it. Tips from problems solved along the way belong in, briefly: the tell and the fix, not the investigation, written as a general trick without the figures and machine details of the incident it came from. A new lesson goes into an existing doc before it gets a file of its own.
 
-**An output guide** sets the voice and privacy rules that apply to all generated content: what to include (relative repo paths, technical detail, short illustrative code), what to exclude (names, absolute paths, personal data, content from memory/task files), and how to write (focus on why, generalize beyond the specific project, no hedging).
-
-The output goes to a separate git repository. The private repo's history, branches, and working state are never visible. Each full run regenerates the complete set — there is no incremental patch, no diff to maintain. The echo reflects the current project state on each invocation.
+```
+## patterns/hook-system.md
+- web-ui/hooks/raven-guard.js    # complex hook with mode-based gating
+- web-ui/hooks/gitlock-nudge.js  # advisory PostToolUse example
+Key ideas: exit-code API, state read at invocation time, guidance messages to the model.
+```
 
 ### Scripts: copy clean or report dirty
 
-Scripts are the one category where the generator may include verbatim content. Before copying any script, it checks for *specifics*: hardcoded absolute paths, personal usernames, machine-specific identifiers, project-specific values that aren't parameterized.
-
-If the script is clean, it is copied verbatim with no modifications.
-
-If specifics are found, the script is **not copied**. The generator reports the exact lines that failed the check. The fix belongs at the source — parameterize the script, then re-run the echo. Auto-sanitizing is explicitly prohibited: a sanitizer that removes the offending line hides the fact that the script wasn't properly written for portability in the first place.
-
-This discipline keeps the echo honest. A script that appears in the output is genuinely reusable; a script that fails the check gets fixed at source rather than patched in transit.
+Scripts are the only verbatim content. Each candidate is checked for specifics: absolute paths, usernames, machine identifiers, unparameterised project values. A clean script is copied unchanged. A dirty one is not copied, and the generator reports the failing lines. **Auto-sanitizing is prohibited**, because it hides the fact that the script was not written portably; the fix belongs at the source.
 
 ## Implementation
 
 The skill runs in four phases:
 
-**Survey.** Read the source map to understand which files feed which output documents. Read selectively — only enough to build a working model of the project before writing begins.
-
-**Generate.** Write each output document in dependency order: README and architecture first (no dependencies), then principles, then patterns and solutions (which can reference earlier docs). For each document, read only the sources listed in the source map for that document, write it, then move on. This keeps context pressure manageable.
-
-**Visual overview.** Update a standalone HTML page that serves as the visual entry point — architecture diagram, cards linking to every pattern and solution, principles summary. This page can be hosted as a GitHub Pages site directly from the output repo.
-
-**Script verification.** Check each script candidate against the specifics rules. Copy clean ones verbatim; report dirty ones with the failing lines.
-
-### Source map structure
-
-The source map is a Markdown file in the skill's `references/` directory. Each output document gets its own section listing the input files and the key ideas to extract:
-
-```
-## patterns/hook-system.md
-- web-ui/hooks/notify-hook.js      # simple hook example
-- web-ui/hooks/raven-guard.js      # complex hook with mode-based gating
-- web-ui/hooks/gitlock-nudge.js    # advisory PostToolUse example
-
-Key ideas: exit-code API (0/1/2), external state read at invocation time,
-matcher-based config format, behavior guidance messages to the model.
-```
-
-This makes the scope explicit and reviewable. If a new pattern is added to the project, you add a section to the source map and the next echo run picks it up.
-
-### Output structure
+1. **Survey** the source map and read just enough to model the project.
+2. **Generate** in dependency order: README and architecture, then principles, then patterns and solutions. Read only each document's listed sources, write it, move on.
+3. **Update the visual overview**, a standalone HTML landing page that can be served from the output repo.
+4. **Verify scripts** against the specifics rules.
 
 ```
 echo-repo/
-  README.md          # entry point, contents, about this repo
-  architecture.md    # system design and component relationships
-  principles.md      # design philosophy with concrete examples
-  history.md         # project timeline, pivots, abandoned approaches
-  patterns/          # reusable patterns (one file each)
-  solutions/         # edge-case fixes (one file each)
-  scripts/           # verbatim clean scripts
-  overview.html      # visual companion, GitHub Pages landing
+  README.md  architecture.md  principles.md  history.md
+  patterns/            # one file per general pattern
+  solutions/field-notes.md
+  scripts/             # verbatim clean scripts
+  overview.html
 ```
 
-Each pattern and solution file follows the same structure: Problem, Approach, Implementation, Gotchas.
-
-### Self-reference
-
-This file is itself an echo output. The echo system describes how it generates the echo. The source map lists `skills/raven-echo/SKILL.md`, `skills/raven-echo/references/source-map.md`, and `skills/raven-echo/references/output-guide.md` as the inputs for this document. Reading those three files is sufficient to reconstruct the full generation workflow.
+This document is itself an echo output, generated from the skill's `SKILL.md`, source map and output guide.
 
 ## Gotchas
 
-**Context scales with project size.** A large project has many source map entries. The per-document reading strategy keeps individual reads manageable, but a single session may not be able to cover the full output set. The skill notes this: split large runs across sessions, writing architecture and principles first, then patterns and solutions.
+- **Large projects exceed one session.** Split the run: architecture and principles first, then patterns and solutions.
+- **Phrasing varies between runs.** The output is a snapshot of current understanding, and the output repo's git log is its history.
+- **Scope needs judgment, not just a map.** Routine endpoints, boilerplate and one-machine specifics do not belong. The test is whether a builder of a different agent extension would recognise a pattern worth knowing.
+- **The echo is not documentation.** Internal docs explain the what for maintainers; the echo explains the why in terms that generalise.
 
-**Non-determinism is acceptable here.** Two generation runs of the same file may phrase things differently. This is a property of AI-generated text, not a defect. The output is a snapshot of current understanding, not a document with a canonical form. The output repo's git log records the history of snapshots.
-
-**The output guide must be specific about privacy.** Vague privacy rules ("don't include personal information") produce inconsistent results. The output guide names exactly what to exclude — names, usernames, absolute paths, memory file content, task lists — and exactly what to include — relative repo paths, technical detail, short illustrative snippets. Specificity makes the rules checkable.
-
-**Echo is not documentation.** It doesn't replace internal READMEs, code comments, or design docs. It's a curated external-facing view, written for builders of similar systems who want to understand what's interesting and why. Internal documentation explains the what; the echo explains the why in terms that generalize.
-
-**Scope discipline requires active enforcement.** The source map and output guide define scope, but the generator still needs to apply judgment about what is genuinely non-obvious. Routine CRUD endpoints, standard configuration boilerplate, and project-specific implementation details without transferable decisions don't belong in the echo. The test: would a builder of a different agent extension recognize this as a pattern worth knowing?
-
-## Relationship to Spec-Driven Development
-
-The SDD movement (GitHub Spec Kit, Tessl, AWS Kiro) treats specifications as the primary artifact and code as generated output. The echo pattern sits in adjacent territory: it treats knowledge descriptions as primary artifacts and generates them from code.
-
-Where SDD shares intent so others can regenerate an equivalent implementation, the echo shares understanding so others can recognize patterns and adapt them. The two approaches are complementary — a project could maintain both a spec repo (for reproducible implementation) and an echo repo (for transferable knowledge).
-
-The echo is closer to a "prompt repo" in the SDD taxonomy: structured descriptions of what exists, written in natural language, organized for an AI reader as much as a human one. An agent reading `patterns/hook-system.md` has enough information to implement an equivalent hook system in a different project without access to the source.
+The echo sits next to spec-driven development. A spec repo shares intent so others can regenerate an implementation; an echo shares understanding so others can recognise and adapt patterns. An agent reading [hook-system.md](hook-system.md) should have enough to build an equivalent in a different project without the source.

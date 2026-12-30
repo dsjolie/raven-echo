@@ -1,125 +1,73 @@
-# Overnight Pipeline
+# Overnight Pipeline: Scheduled Agents, Local and Cloud
 
 ## Problem
 
-An agent that can act unattended overnight is genuinely useful — researching URLs queued during the day, maintaining memory, writing reports nobody had time to read. But unattended operation concentrates risk: web access enables untrusted content injection, and an agent that can both fetch from the web and write to local state is one errant response away from exfiltration or corruption. The obvious answer — "just block web access at night" — trades safety for uselessness. A subtler constraint: even cloud-hosted agents with web access can't sustain multi-hour research. Any given run fits in roughly 15 minutes. Long work has to span multiple runs without losing coherence between them.
+An agent working unattended overnight can read queued URLs, maintain memory and prepare a morning briefing. Scheduling is usually bolted on from outside, with cron shelling out to scripts, which gives scheduled and interactive work separate pipelines and a silent seam. Unattended operation also concentrates risk: an agent that fetches from the web and writes local state is one bad response away from injection or exfiltration, and blocking the web at night is safe and useless. Cloud runs with web access last roughly 15 minutes, so long work must span many runs.
 
-The challenge is not just scheduling. It's figuring out which agent should do what, how they coordinate without talking directly, and how quality gates work when there's no human present.
+The scheduler is the mechanism: scheduled work is a prompt delivered the way typed input is. The pipeline is the use: a local and a cloud agent split by trust, coordinating through git, with a review gate in front of main.
 
-## Approach
+## The scheduler
 
-Split the overnight workload across two agents differentiated by capability and trust level:
+**Scheduled and interactive work share one channel.** The workspace server owns the scheduler. When a job fires, the server writes its prompt into a named terminal's PTY, the same path keyboard input takes. The standing target is a persistent coordinator terminal (Munin) that the server creates at startup and that resumes its newest recorded session. Jobs can also target a thread, or launch a fresh session bound to one (see [threads.md](threads.md)).
 
-**The local agent** has a persistent session, runs scheduler-triggered jobs, and is constrained by a hook-enforced guard that blocks web access and destructive operations during unattended hours. It handles everything that doesn't require the open internet: committing queued work, pre-fetching known JS-heavy URLs using a local headless browser before the cloud agent needs them, consolidating memory, reviewing cloud results for safety, and assembling the morning briefing.
+**Jobs are data**, a JSON file edited like any text:
 
-**The cloud agent** runs on a scheduled external trigger — hourly, at the same minute each hour. It has web search and fetch. It operates on a single shared branch rather than main, and each run does exactly one thing before exiting.
-
-The critical architectural choice is that the git repository itself is the coordination bus. The two agents never communicate directly. They share state through files: lock files claiming tasks, report files depositing results, plan files decomposing heavy work across runs. Git commits are the synchronization primitive. An agent that never touches main cannot corrupt the live system; main updates flow only through a local review job.
-
-### The danger framing
-
-Web access is the dangerous capability. An agent that can fetch arbitrary URLs, execute tools against a local filesystem, and push to a shared branch satisfies two of the three preconditions for what security researchers call the "lethal trifecta" (untrusted content + tool execution + exfiltration path). Containing this means isolating the capable agent from the main branch and routing its output through a local quality gate before it reaches anything consequential. The cloud agent's writes go to a branch the local agent inspects before merging.
-
-### Decision tree per run
-
-Each cloud run reduces to a single decision:
-
-1. **Execute** — an unlocked task fits within a single run → do it
-2. **Review** — a plan's sub-tasks are all marked complete but the parent task is still open → assess whether the goal was actually met
-3. **Decompose** — a task is too heavy for one run and has no plan yet → break it into bounded sub-tasks
-4. **Exit** — nothing qualifies → exit silently
-
-One action per run, in that priority order. The constraint is not accidental: batching tasks per run makes timeout management fragile and turns failures into multi-task rollbacks. Single-task runs mean a failure scope is always one task, and incremental commits mean a partial run leaves visible progress.
-
-## Implementation
-
-### Job schedule
-
-`web-ui/data/jobs.json` defines all scheduled local jobs as cron entries. Each job is either a server-side action (auto-away, which needs no agent) or a prompt injected into the persistent local agent session. The cloud job is a separately scheduled external trigger — not in this file.
-
-| Time | Agent | Job |
-|------|-------|-----|
-| 00:00–03:00 | Local (server) | Auto-away: switch to guarded mode if idle >40 min |
-| 02:30 | Local | Night-push: pre-fetch JS-heavy URLs, commit and push to main |
-| Hourly :07 | Cloud | Cloud research run: decision tree, one task |
-| 04:00 | Local | Memory consolidation |
-| 05:00 | Local | Night-pull: review cloud branch, merge to main |
-| 05:30 | Local | Security audit |
-| 06:28 | Local | Morning briefing |
-
-### Task eligibility
-
-Tasks tagged `#auto` are eligible for cloud research runs. They must be bounded — a specific URL to read, a narrow question with a defined deliverable. The cloud research prompt explicitly skips tasks with language like "exhaustive", "comprehensive", "survey", or "go wide", tasks listing five or more external sources, and tasks whose deliverable is unbounded. These filters exist because an unbounded task in a 15-minute window produces either a timeout or a low-quality stub that isn't labeled as one.
-
-```markdown
-- [ ] Read https://example.com/interesting-paper #auto
-- [ ] Check current state of X — narrow, 200 words max #auto
+```json
+[
+  { "id": "snapshot-sessions", "maxAge": "20h", "action": "snapshot-sessions", "enabled": true },
+  { "id": "memory-consolidate", "cron": "0 4 * * *", "terminal": "Munin",
+    "prompt": "/raven-consolidate", "enabled": true }
+]
 ```
 
-### Lock files as coordination
+Prompt jobs inject a slash command or a pointer to a versioned prompt file. Action jobs call a server function for work that needs no reasoning, such as backups.
 
-When a cloud run selects a task, it writes a lock file to `incoming/locks/<slug>.lock` and commits it before touching anything else. Any subsequent run in the same hour sees the lock and skips that task. The lock is removed in the same atomic commit that finalizes the result and marks the task done. A run that times out or crashes leaves its lock in place — this is intentional. It makes failures visible rather than silently releasing the task for a retry that starts from scratch. Locks older than one hour are eligible for retry: a new run reads any `wip:` commits the stalled run left behind, determines what was already collected, and continues from that point rather than restarting.
+**Watch the directory, not the file.** Jobs reload on change with a short debounce. Most editors and agent edit tools write a temp file and rename it over the target, which a file watch reports as `rename` at best. The first version listened only for `change`, so such edits did nothing and a removed job kept firing, without any error.
 
-### The shared branch as trust boundary
+**Key upkeep on age, not the hour.** A cron slot assumes the machine is on, and a sleeping laptop misses every slot with no catch-up. A job can carry `"maxAge": "20h"` instead, and runs whenever its last recorded success on that machine is older. Node's timers stop during sleep and fire soon after waking, so no wake detection is needed. Failures raise a modal and back off, and a throwing action counts as a failure instead of taking down the server.
 
-All cloud runs push to a single shared branch (e.g., `claude/cloud_research`), never to main. Every run starts by merging `origin/main` into the shared branch — this keeps cloud work current with local commits and prevents drift. The local agent's guard permits `git merge origin/claude/*` in away mode specifically to support the night-pull job; it blocks all destructive git operations.
+**Gotchas**
 
-Main only receives cloud work through the night-pull job, which:
-- Reads the diff of commits accumulated since the last merge
-- Checks for suspicious content, stuck locks, and plan quality
-- Merges to main with `--no-ff` if clean, otherwise writes issues to a notes file and aborts
-- Passes its verdict to the morning briefing
+- **Write the prompt and the carriage return as two PTY writes** with a short delay. Joined, the TUI treats `\r` as cursor movement and drops the prompt.
+- **Don't skip injection when the agent looks idle.** Idle at its input prompt is the right state. Skip only when the terminal is missing.
+- **The scheduler fires and forgets.** The morning briefing, which reviews what ran, is the feedback.
+- **Keep jobs out of the daylight-saving window.** A job between 02:00 and 03:00 has been lost to a spring-forward change.
 
-Merge conflicts are not auto-resolved. They abort the merge and surface in the briefing — the cost of a missed night's merge is lower than the cost of a silent bad merge.
+## The pipeline
 
-### Containment lanes, and moving them into the prompt
+**The local agent** is the persistent session, behind a hook-enforced guard plus the runtime's permission classifier (see [hook-system.md](hook-system.md)). It does everything that needs no open web: committing queued work, pre-fetching JavaScript-heavy pages with a local headless browser, consolidating memory, reviewing cloud output and writing the briefing. **The cloud agent** runs from an external hourly trigger with web search and fetch, works only on a shared branch, and does one thing per run.
 
-The gate's job turns out to be less "is this diff safe" and more "which of this run's claims are allowed to become durable." Two lanes emerged from running it for months:
+Through the night: night-push (local: pre-fetch, commit and push), hourly cloud runs, memory consolidation, night-pull early in the morning (review the cloud branch and merge if clean), a security audit, and the morning briefing as a modal.
 
-- **Report-only content.** Anything the run sourced from the open web stays in its report and never lands in a knowledge article, no matter how well-argued. This was enforced by hand at the merge gate for six weeks before it was written into the prompt — and the six weeks were the evidence that it needed to be.
-- **Measured-or-omitted values.** Any date, count, or version an agent states about a repository artefact must cite the command that produced it *in the same pass*, or be left out. See [patterns/instrument-trust.md](instrument-trust.md) for why the omission clause is the load-bearing half.
+### Git as the bus, the branch as the boundary
 
-Both of these are **prompt-layer** constraints rather than hook-layer ones, and the distinction is architectural. A hook can block a dangerous command form unconditionally, everywhere. It cannot distinguish a measured date from a fabricated one, because stating a date is a legitimate action — so the constraint has to live where the action is *specified*, in the prompt that drives the run. The price is coverage: a prompt-layer rule protects only the runs consuming that prompt and leaves every other session unguarded against the same mistake.
+**The agents never talk directly.** They share state through files in git: lock files claim tasks, reports hold results, plan files decompose heavy work. An agent that fetches untrusted content, runs tools and can push holds two legs of the "lethal trifecta", so **the cloud agent never touches main.** Each run first merges `origin/main` into the shared branch. Main receives cloud work only through night-pull, which reads the diff, checks for suspicious content, stuck locks and plan quality, and merges with `--no-ff` if clean or writes notes and aborts. Conflicts are never auto-resolved, because a missed night costs less than a bad merge.
 
-The gate's cheapest and highest-yield move is one verification command per stated claim. Over a dozen instances of wrong "last edited" dates in cloud reports, the gate spent a single `git log` line per claim and kept all but one out of the knowledge base. The gate could catch them because it ran on the full local clone. The dates turned out not to be invented. The cloud checkout was a shallow clone, and `git log` there returns the graft boundary's date for anything older (see [instrument-trust.md](instrument-trust.md)). The fix was to unshallow at the start of the run and state no dates if that fails. Where a check runs matters as much as whether it runs.
+### One decision per cloud run
 
-### JS-heavy URL handling
+Each run takes the first that applies: **execute** an unlocked task that fits one run, **review** a plan whose sub-tasks are done, **decompose** a heavy task into bounded sub-tasks, or **exit**. **One action per run keeps a failure's scope to one task.** Eligible `#auto` tasks must be bounded. The prompt skips "exhaustive" or "survey" tasks, tasks with five or more sources, and unbounded deliverables, since those return timeouts or unlabeled stubs. A later run reviews a finished plan against the parent's intent, and after two "needs more work" verdicts in a row with no human intervention the parent closes with "human review suggested".
 
-The cloud agent has `WebFetch` but no browser, so JavaScript-rendered pages return empty. A two-tier strategy handles this. The night-push job at 02:30 scans `#auto` tasks for known JS-heavy URL patterns (social media, single-page apps) and fetches them via a locally running headless browser, saving the rendered text to `incoming/prefetch-<date>-<slug>.md` before the cloud runs begin. The cloud agent checks for pre-fetched content first. If nothing is pre-fetched, it falls back to a server-side rendering proxy (`https://r.jina.ai/<url>`), which returns Markdown without requiring browser infrastructure.
+A run commits its lock before anything else and removes it in the commit that finalizes the result. **A crashed run leaves its lock**, so failure is visible. After an hour the lock becomes retryable and the next run continues from the stalled run's `wip:` commits, which is the pipeline's only automatic recovery. The cloud agent can't render JavaScript, so it reads night-push's pre-rendered text first and falls back to a server-side rendering proxy.
 
-### Plan decomposition for heavy tasks
+### What the gate is for
 
-When a task can't be completed in one run and has no plan yet, one run's entire purpose is decomposition. It writes a plan file:
+The gate turned out to decide **which claims may become durable** more than whether a diff is safe. Two rules grew out of it and now live in the cloud prompt. **Report-only**: anything sourced from the open web stays in its report and never reaches a knowledge article. **Measured or omitted**: any date, count or version stated about a repository artefact cites the command that produced it in the same pass, or is left out (see [instrument-trust.md](instrument-trust.md)). These belong in the prompt, not a hook, because a hook cannot tell a measured date from a fabricated one. The cost is that they protect only runs consuming that prompt.
 
-```markdown
-# Plan: <parent task slug>
+The gate's cheapest move is one verification command per claim. A single `git log` each stopped all but one of more than a dozen wrong "last edited" dates, which came from a shallow cloud checkout ([instrument-trust.md](instrument-trust.md)). Have each run unshallow at start and state no dates if that fails.
 
-Parent task: <original task text>
+### Which mode nights run in
 
-## Sub-tasks
-- [ ] Collect recent sources — stop at 8 items #auto
-- [ ] Summarize methodology gaps — 300 words max #auto
-- [ ] Draft positioning section #auto
-```
+A job once switched the guard to its away-mode whitelist on idle nights. It was retired: under the runtime's auto permission mode every call the guard allows still passes the runtime's classifier, so away mode could only subtract, and its whitelist matched text, not commands, restraining a cooperative agent without containing an injected one. Nights now run in guard default plus auto mode. Removing web tools per stage (night-pull needs none) is filed, not built.
 
-Sub-tasks need quality criteria, not just quantity caps — "until the gaps are characterized" over "write N words". The parent task in the task list gets a reference to the plan file. Sub-tasks are drawn from the same `#auto` pool as top-level tasks; the cloud agent treats them equivalently when picking its next run's work.
+### Pipeline gotchas
 
-When all sub-tasks are done, a subsequent run (not the one that finished the last sub-task) acts as reviewer: it reads the full set of sub-task outputs, assesses whether the combined result actually meets the parent's intent, and either marks the parent done or adds further sub-tasks. After two consecutive "needs more work" verdicts with no human intervention, the parent closes with a "human review suggested" note — this loop guard prevents infinite refinement cycles.
+- **The gate catches structure, not subtlety.** A same-family model reviewing another's output misses things. Human reading of the briefing covers content.
+- **A prompt fix is in force when the run's checkout contains it.** One night the branch skipped its merge of main and a run broke a rule committed hours earlier. Check with `git show <run-commit>:<prompt-path>` before calling the rule weak (see [../solutions/field-notes.md](../solutions/field-notes.md)).
+- **Reports are instruments that can be dead.** Have each run state the mode of every check it reports on ([instrument-trust.md](instrument-trust.md)).
 
-## Gotchas
+## Related
 
-- **Single-task-per-run is a feature, not a limitation.** The temptation is to batch tasks per run for efficiency. Resist it. The cost of batching shows up at timeout: a partial multi-task run leaves ambiguous state, rollback is multi-task, and failures blur together. One task per run means one failure surface.
-
-- **The shared branch accumulates state.** `incoming/` files grow with every run. The consolidation job at 04:00 processes and archives them. If consolidation falls behind, the branch diff the night-pull reads becomes unwieldy.
-
-- **Stale lock retry is load-bearing.** Without it, a single stalled run blocks a task permanently with no recovery path except human intervention. The auto-retry on locks older than one hour is the only automatic recovery mechanism in the system.
-
-- **The night-pull gate is not infallible.** An agent reviewing content produced by another agent on the same model family will miss some failure modes. The gate's real value is catching *structural* problems (merge conflicts, stuck locks, suspicious volume of changes) rather than subtle *content* problems. Human inspection of the morning briefing closes that gap.
-
-- **Schedule jobs away from clock-change windows.** Jobs timed to 02:00–03:00 are vulnerable to daylight saving transitions. The night-push job at 02:30 has been lost to a spring-forward transition. If a job must run in that window, duplicate it with a guard against running twice.
-
-- **A prompt fix is in force when the consuming run's checkout contains it, not when you commit it.** The shared branch is supposed to merge main at the start of every run; on the night that mattered, it didn't, and a constraint committed twelve hours earlier was violated by a run that had never received it. Verify per-run with `git show <run-commit>:<prompt-path>` before concluding a rule is too weak — see [solutions/stale-prompt-delivery.md](../solutions/stale-prompt-delivery.md).
-
-- **The pipeline's reports are instruments, and instruments can be dead.** A guardrail switched off for four days produced two consecutive nightly reports recording "zero guard bounces" as a property of the night. Have each run state which mode it executed under, so a clean result always arrives with evidence that the check was live.
-
-- **Cloud runs share account rate limits.** Heavy daytime usage competes with overnight slots. The scheduled hourly trigger fires at :07, but actual execution can be delayed. Design tasks to be stateless across a run delay — the lock file prevents double-execution, not delay.
+- [threads.md](threads.md): the nightly thread and event routing. A manager session checks the night from durable state in the morning but never relays messages.
+- [hook-system.md](hook-system.md): the guard and its modes.
+- [knowledge-base.md](knowledge-base.md): what consolidation does with the night's inputs.
+- [instrument-trust.md](instrument-trust.md): making the pipeline's own checks falsifiable.
